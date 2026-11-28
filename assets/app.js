@@ -690,6 +690,7 @@ function parcelsOf(o){ return o.parcels && o.parcels.length? o.parcels : [{n:1, 
 function overweightFee(o){ const c=carrierOf(o); return extraKg(c, orderWeight(o))*(c.extraPerKg||0); }
 function feeOf(o){ if(o.freeShip) return 0; if(o.feeFixed!=null) return o.feeFixed; const c=carrierOf(o); return baseClientFee(o,c) + (c.chargeOverweight && SETTINGS.modules.weight? overweightFee(o) : 0); }
 function dhdFeeOf(o){ if(o.dhdFixed!=null) return o.dhdFixed; const c=carrierOf(o); return parcelsOf(o).reduce((s,p)=>s + baseShip(o,c) + (SETTINGS.modules.weight? extraKg(c,p.weight)*(c.extraPerKg||0) : 0), 0); }
+function canSplit(o){ return ['admin','gerant'].includes(S.role) && !o.tracking && !(o.parcels||[]).some(p=>p.tracking); } // découpage modifiable tant qu'aucun colis n'est créé chez la société
 function needsSplit(o){ const c=carrierOf(o); return SETTINGS.modules.weight && !(o.parcels && o.parcels.length>1) && orderWeight(o) > c.maxParcelKg; }
 function proposeParcels(o, maxKg){
   const units=[]; expand(o.items).forEach(i=>{ for(let k=0;k<i.q;k++) units.push({pid:i.pid, w:unitWeightKg(i.pid)}); });
@@ -1587,7 +1588,7 @@ function shipBox(o, editable){
     <div class="ln"><span class="muted">${t('Poids de la commande')}</span><b class="num">${kg(w)}</b></div>
     <div class="ln"><span class="muted">${t('Inclus')} ${c.baseKg} kg · ${t('puis')} ${dzd(c.extraPerKg||0)}/kg</span><span class="num ${ow?'down':''}">${ow? '+ '+dzd(ow) : t('pas de surpoids')}</span></div>
     <div class="ln"><span class="muted">${t('Colis')}</span><span>${P.length>1? `<b>${P.length}</b> (${P.map(p=>kg(p.weight)).join(' + ')})` : '1'}${needsSplit(o)? ` <span class="badge red">${t('à découper')} &gt; ${c.maxParcelKg} kg</span>`:''}</span></div>
-    ${(needsSplit(o)||P.length>1) && ['admin','gerant'].includes(S.role)? `<button class="btn sm" data-a="splitOrder" data-id="${o.id}">${ic('layers','sm')} ${P.length>1? t('Modifier le découpage') : t('Découper la commande')}</button>`:''}
+    ${canSplit(o)? `<button class="btn sm" data-a="splitOrder" data-id="${o.id}">${ic('layers','sm')} ${P.length>1? t('Modifier le découpage') : t('Découper la commande')}</button>`:''}
   </div>`;
 }
 function orderActions(o){
@@ -2544,7 +2545,7 @@ const A = {
   cancelConfirmed:()=>{ A.resCancel(); setTimeout(()=>{ const b=document.querySelector('[data-a=cancelSave]'); if(b) b.dataset.a='cancel2Save'; },0); },
   cancel2Save:()=>{ const o=drawerOrder(); const r=(document.querySelector('input[name=cr]:checked')||{}).value; o.cancelReason=r; setStatus(o,'cancelled','Annulation après confirmation — motif : '+r); closeModal(); toast(o.ref+' '+t('annulée'),'ok'); render(); },
   oSet:(el)=>{ const o=drawerOrder(); const st=el.dataset.v; if(st==='sent'){ const chk=preSendCheck(o); if(chk.length){ toast(chk.map(t).join(', '),'bad'); return; } } if(st==='paid'){ const id='VDHD-'+(2260+DHD_PAYMENTS.length); DHD_PAYMENTS.push({id, at:Date.now(), orderIds:[o.id], gap:0}); o.dhdPaymentId=id; } setStatus(o, st); toast(o.ref+' → '+stName(st,o),'ok'); render(); },
-  splitOrder:(el)=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); const c=carrierOf(o); S.ui.split={id:o.id, max:c.maxParcelKg, parcels:null}; openSplit(); },
+  splitOrder:(el)=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); if(!canSplit(o)){ toast(o.ref+' : '+t('déjà envoyée'),'bad'); return; } const c=carrierOf(o); S.ui.split={id:o.id, max:c.maxParcelKg, parcels:o.parcels? JSON.parse(JSON.stringify(o.parcels)) : null}; openSplit(); },
   splitMax:()=>{ S.ui.split.max=Math.max(1,+val('spMax')||1); S.ui.split.parcels=null; openSplit(); },
   splitSave:()=>{ const o=ORDERS.find(x=>x.id===S.ui.split.id); const P=(S.ui.split.parcels||proposeParcels(o,S.ui.split.max)).filter(p=>p.items.length); P.forEach(p=>{ p.weight=Math.round(p.items.reduce((s,i)=>s+unitWeightKg(i.pid)*i.q,0)*100)/100; }); o.parcels=P.length>1?P:null; hist(o,'Commande découpée',P.length+' colis : '+P.map(p=>kg(p.weight)).join(' + '),'blue'); log('Découpage colis',o.ref,P.length+' colis'); closeModal(); toast(o.ref+' : '+P.length+' '+t('colis'),'ok'); render(); },
   splitReset:()=>{ const o=ORDERS.find(x=>x.id===S.ui.split.id); o.parcels=null; S.ui.split.parcels=null; hist(o,'Découpage annulé','','amber'); closeModal(); render(); },

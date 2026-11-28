@@ -322,7 +322,8 @@ function kConfCell(o, c){
     case 'productPrice': return `<span class="num">${dzd((o.items[0]||{}).price||0)}</span>`;
     case 'deliveryCost': return `<span class="num">${o.freeShip? t('Gratuite') : dzd(feeOf(o))}</span>`;
     case 'discount': return `<span class="num">${kDiscount(o)}</span>`;
-    case 'weight': return `<span class="num">${kg(orderWeight(o))}</span>`;
+    case 'weight': { const n=parcelsOf(o).length, txt=`${kg(orderWeight(o))}${n>1?` · ${n} ${t('colis')}`:''}`;
+      return canSplit(o)? `<button class="kcell ${needsSplit(o)?'down':''}" data-a="splitOrder" data-id="${o.id}" title="${t('Découper la commande')}">${ic('layers','sm')} <span class="num">${txt}</span></button>` : `<span class="num">${txt}</span>`; }
     case 'exchange': return `<span class="xs">${o.exchange? esc(o.returnedProduct||'✓') : '—'}</span>`;
     case 'total': return `<b class="num" style="color:var(--kraft-d)">${dzd(orderTotal(o))}</b>`;
     case 'finance': return kFinPill(o, ops);
@@ -506,13 +507,15 @@ async function shipOrders(list){
   let ok=0; const ko=[];
   for(const o of list){
     if(!['toprep','ready'].includes(o.status)){ ko.push(o.ref+' : '+t('Confirmez la commande avant l\'envoi')); continue; }
+    if(needsSplit(o)){ const P=proposeParcels(o, carrierOf(o).maxParcelKg); if(P.length>1){ o.parcels=P; hist(o,'Commande découpée',P.length+' colis : '+P.map(p=>kg(p.weight)).join(' + '),'blue'); } } // > poids max : découpage automatique (modifiable avant l'envoi)
     const chk = preSendCheck(o); if(chk.length){ ko.push(o.ref+' : '+chk.map(t).join(', ')); continue; }
     const cr = carrierOf(o);
     if(carrierHasApi(cr) && !o.tracking){
       try{ await syncNow(); const r=await api('carrier.send', {orderId:o.id, amount:orderTotal(o), weight:orderWeight(o), products:expand(o.items).map(i=>i.q+'x '+PBY[i.pid].name).join(', ')});
         Object.assign(o, {tracking:r.tracking, label:r.label, trackUrl:r.url}); // sinon une copie locale non synchronisée écrase le vrai suivi et le bordereau
+        if(r.parcels) o.parcels=r.parcels; // un numéro de suivi et un bordereau par colis
         await syncNow(); }
-      catch(e){ ko.push(o.ref+' : '+e.message); continue; }
+      catch(e){ ko.push(o.ref+' : '+e.message); await syncNow().catch(()=>{}); continue; } // récupère les colis déjà créés : le prochain essai ne les recrée pas
     }
     setStatus(o,'sent', cr.internal? 'Remis au livreur' : carrierHasApi(cr)? 'Colis créé chez '+cr.name+' par API' : 'Envoi enregistré (suivi saisi à la main)'); ok++;
   }

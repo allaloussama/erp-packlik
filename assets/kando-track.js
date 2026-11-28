@@ -47,7 +47,7 @@ function kCancelShip(o){
   if(!kCancellable(o)) return false;
   expand(o.items).forEach(i=>{ const p=PBY[i.pid]; if(!p) return; if(p.variants && i.v){ const v=p.variants.find(x=>x.id===i.v); if(v) v.stock+=i.q; } else p.stock+=i.q; stockMove(i.pid,'retour',i.q,o.ref,'Envoi annulé'); });
   const api_ = carrierHasApi(carrierOf(o)) && o.tracking;
-  o.tracking=''; o.label=''; o.trackUrl=''; delete o.feeFixed; delete o.dhdFixed; delete o.times.sent;
+  o.tracking=''; o.label=''; o.trackUrl=''; if(o.parcels) o.parcels=o.parcels.map(({tracking, label, trackUrl, ...p})=>p); delete o.feeFixed; delete o.dhdFixed; delete o.times.sent;
   o.status='ready'; setStatus(o,'toprep', t('Retour aux commandes à confirmer (envoi annulé)')+(api_? ' — '+t('le colis reste à annuler chez la société'):''));
   return true;
 }
@@ -76,7 +76,9 @@ A.kClaim = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); openModal(modalT
 A.kClaimSave = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id), txt=val('kClaimT').trim(); if(!txt) return; o.claims=(o.claims||[]).concat({at:Date.now(), who:me().name, text:txt}); hist(o,'Réclamation',txt,'amber'); closeModal(); toast(t('Réclamation enregistrée'),'ok'); render(); };
 A.kAssignMan = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); const list=COURIERS.filter(c=>c.active); openModal(modalTpl(t('Assigner un livreur'), list.length? `<div class="col" style="gap:6px">${list.map(c=>`<button class="kmanpick ${o.courierId===c.id?'on':''}" data-a="kAssignManGo" data-id="${o.id}" data-v="${c.id}">${ic('userR','sm')} <span class="grow">${esc(c.name)} <span class="xs muted">· ${esc(c.phone)}</span></span></button>`).join('')}</div>` : `<p class="small muted">${t('Aucun livreur. Ajoutez-en depuis le menu Livreurs.')}</p>`, '')); };
 A.kAssignManGo = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); o.courierId=+el.dataset.v; hist(o,'Livreur', CUB[o.courierId].name); closeModal(); render(); };
-A.kPrint = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); if(o.label) window.open(o.label,'_blank','noopener'); else A.printLabel({dataset:{id:o.id}}); };
+A.kPrint = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); const L=(o.parcels||[]).filter(p=>p.label);
+  if(L.length>1) openModal(modalTpl(t('Bordereaux')+' '+o.ref, `<div class="col" style="gap:6px">${L.map((p,i)=>`<a class="btn" href="${esc(p.label)}" target="_blank" rel="noopener">${ic('print','sm')} ${t('Colis')} ${i+1}/${L.length} · ${kg(p.weight)} · <span dir="ltr">${esc(p.tracking)}</span></a>`).join('')}</div>`, `<button class="btn" data-a="closeModal">${t('Fermer')}</button>`)); // un bordereau par colis
+  else if(o.label) window.open(o.label,'_blank','noopener'); else A.printLabel({dataset:{id:o.id}}); };
 A.kCopy = el=>{ navigator.clipboard && navigator.clipboard.writeText(el.dataset.v).then(()=>toast(t('Copié')+' : '+esc(el.dataset.v),'ok')); };
 
 /* ---------- lecture des statuts chez les sociétés reliées par API ---------- */

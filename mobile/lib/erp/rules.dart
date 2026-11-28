@@ -313,6 +313,8 @@ extension Rules on ErpStore {
     touch();
   }
 
+  /// canSplit() du site : découpage modifiable tant qu'aucun colis n'est créé chez la société.
+  bool canSplit(Doc o) => ['admin', 'gerant'].contains(role) && s(o['tracking']).isEmpty && !l(o['parcels']).any((p) => s(m(p)['tracking']).isNotEmpty);
   bool needsSplit(Doc o) => modules['weight'] == true && !(l(o['parcels']).length > 1) && orderWeight(o) > n(carrierOf(o)['maxParcelKg']);
   int orderTotal(Doc o) => orderSub(o) - discountAmt(o) + feeOf(o);
   int returnLoss(Doc o) => dhdFeeOf(o) * 2 + ni(settings['adCostPerDelivered'] ?? 700);
@@ -669,6 +671,10 @@ extension Actions on ErpStore {
         ko.add('$ref : Confirmez la commande avant l\'envoi');
         continue;
       }
+      if (needsSplit(o)) { // > poids max : découpage automatique (modifiable avant l'envoi)
+        final pp = proposeParcels(o, n(carrierOf(o)['maxParcelKg']).toDouble());
+        if (pp.length > 1) saveSplit(o, pp);
+      }
       final chk = preSendCheck(o);
       if (chk.isNotEmpty) {
         ko.add('$ref : ${chk.join(', ')}');
@@ -683,10 +689,11 @@ extension Actions on ErpStore {
             'products': expand(l(o['items'])).map((i) => '${i.q}x ${s(pby[i.pid]?['name'])}').join(', '),
           });
           // sinon une copie locale non synchronisée écrase le vrai suivi et le bordereau
-          if (r is Map) o.addAll({'tracking': s(r['tracking']), 'label': s(r['label']), 'trackUrl': s(r['url'])});
+          if (r is Map) o.addAll({'tracking': s(r['tracking']), 'label': s(r['label']), 'trackUrl': s(r['url']), if (r['parcels'] is List) 'parcels': r['parcels']});
           await syncNow();
         } on ErpError catch (e) {
           ko.add('$ref : ${e.message}');
+          await syncNow(); // récupère les colis déjà créés : le prochain essai ne les recrée pas
           continue;
         }
       }

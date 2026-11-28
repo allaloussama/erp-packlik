@@ -393,7 +393,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 Row2('Numéro de suivi', s(x['tracking']), ltr: true),
                 Row2('Colis', st.parcelsOf(x).length > 1 ? '${st.parcelsOf(x).length} (${st.parcelsOf(x).map((p) => '${n(p['weight']).toString().replaceAll('.', ',')} kg').join(' + ')})' : '1'),
                 if (st.needsSplit(x)) Row2('À découper', '> ${kgTxt(n(cr['maxParcelKg']))} kg par colis'),
-                if ((st.needsSplit(x) || st.parcelsOf(x).length > 1) && ['admin', 'gerant'].contains(st.role))
+                if (st.canSplit(x))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                     child: OutlinedButton.icon(

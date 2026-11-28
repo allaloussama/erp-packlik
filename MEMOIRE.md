@@ -2,6 +2,15 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 29 novembre 2026 — Commandes de plus de 20 kg : un bordereau par colis
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Le poids arrivait dans la remarque, la case Poids d'EcoTrack (Anderson) restait à 0,00 kg | Le poids part dans le champ `weight` (l'ancien `poids` n'était pas lu) ; plus de « Poids : … » dans la remarque. À confirmer au premier envoi réel | `api/carriers.php` (`carrier_send`) |
+| Commande découpée = un seul colis chez la société | Un colis créé par élément de `parcels` : même nom / téléphone / commune, poids propre, référence `REF-1`, `REF-2`…, montant sur le colis 1 et 0 sur les autres (remarque « Colis 2/2 (payé avec le colis 1) »). Chaque numéro est écrit sur `parcels[i]` dès sa création ; un nouvel essai après une erreur ne recrée pas les colis déjà faits. L'annulation supprime tous les colis | `api/carriers.php` (`carrier_send`, `carrier_cancel`), `assets/kando.js` (`shipOrders`), `mobile/lib/erp/rules.dart` |
+| Pouvoir découper / modifier le découpage | `canSplit()` (admin, gérant, tant qu'aucun colis n'est créé) : bouton dans la fiche commande pour toute commande, case Poids cliquable dans « Commandes à confirmer », l'éditeur reprend le découpage enregistré. Au-delà du poids max, découpage automatique à l'envoi | `assets/app.js`, `assets/kando.js`, `mobile/lib/erp/orders.dart` |
+| Imprimer les bordereaux | Le bouton bordereau ouvre la liste des bordereaux (un par colis) | `assets/kando-track.js` (`kPrint`) |
+
 ## 28 novembre 2026 (4) — Achat (Purchase) du pixel Facebook plus fiable
 
 | Demande | Ce qui a été fait | Où |

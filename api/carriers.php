@@ -197,8 +197,10 @@ function carrier_fees(string $id): array {
 }
 
 /**
- * Crée le colis chez le transporteur et inscrit le numéro de suivi sur la commande.
- * Le montant à encaisser et le texte des produits viennent de l'écran d'expédition (rôles admin / gérant).
+ * Crée le(s) colis chez le transporteur et inscrit le(s) numéro(s) de suivi sur la commande.
+ * Commande découpée (`parcels`, 2 colis ou plus) : un bordereau par colis, même client / téléphone / commune,
+ * seul le poids change ; le montant à encaisser est sur le colis 1, les autres à 0 (le client paie une fois).
+ * Le montant à encaisser vient de l'écran d'expédition (rôles admin / gérant).
  */
 function carrier_send(array $in): array {
 	$o = rec_data('orders', (string) ($in['orderId'] ?? '')) ?? fail(404, 'Commande introuvable.');
@@ -213,99 +215,130 @@ function carrier_send(array $in): array {
 	$name = (string) $c['name'];
 	$phone = digits((string) $c['phone']);
 	$address = (string) ($o['address'] ?: $o['commune']);
-	$amount = (int) round((float) ($in['amount'] ?? 0));
+	$total = (int) round((float) ($in['amount'] ?? 0));
 	$products = 'Emballage'; // contenu affiché sur le bordereau du transporteur, le même pour toutes les commandes
-	$kg = max(1, (int) ceil((float) ($in['weight'] ?? 1))); // poids de la commande (kg) calculé par l'ERP
-	$kgTxt = 'Poids : ' . str_replace('.', ',', (string) round((float) ($in['weight'] ?? 0), 1)) . ' kg';
-	$note = mb_substr((string) ($o['note'] ?? ''), 0, 250);
+	$note = mb_substr((string) ($o['note'] ?? ''), 0, 200);
 	$commune = carrier_match_commune((string) $o['commune'], carrier_communes($slug, $cat, $acc, $wid));
 	$base = carrier_base($slug, $cat);
 
+	$parcels = array_values(array_filter((array) ($o['parcels'] ?? []), 'is_array'));
+	$split = count($parcels) > 1;
+	if (!$split) { // poids de la commande (kg) calculé par l'ERP
+		$parcels = [['n' => 1, 'weight' => (float) ($in['weight'] ?? 1)]];
+	}
+	$nb = count($parcels);
+
+	$stopdesk = 0;
 	if ($cat[1] === 'yalidine') {
 		$wilayas = carrier_cached("yw_$slug", fn() => array_column((array) (carrier_http($slug, $cat, $acc, 'GET', '/wilayas/')['data'] ?? []), 'name', 'id'));
 		$parts = preg_split('/\s+/u', $name, 2);
-		$parcel = [
-			'order_id' => (string) $o['ref'], 'firstname' => $parts[0], 'familyname' => $parts[1] ?? $parts[0], 'contact_phone' => $phone,
-			'address' => $address, 'to_commune_name' => $commune, 'to_wilaya_name' => $wilayas[$wid] ?? '',
-			'from_wilaya_name' => $wilayas[(int) ($acc['from'] ?? 16) ?: 16] ?? '',
-			'product_list' => $products, 'price' => $amount, 'freeshipping' => true,
-			'is_stopdesk' => $desk, 'has_exchange' => false, 'do_insurance' => false, 'declared_value' => $amount,
-		];
 		if ($desk) { // bureau de la commune si possible, sinon le premier de la wilaya
 			$centers = (array) (carrier_http($slug, $cat, $acc, 'GET', '/centers/?wilaya_id=' . $wid)['data'] ?? []);
 			$pick = array_values(array_filter($centers, fn($x) => strcasecmp((string) ($x['commune_name'] ?? ''), $commune) === 0))[0] ?? ($centers[0] ?? null);
 			if (!$pick) {
 				fail(422, $cat[0] . ' : aucun bureau dans cette wilaya, choisissez la livraison à domicile.');
 			}
-			$parcel['stopdesk_id'] = (int) $pick['center_id'];
+			$stopdesk = (int) $pick['center_id'];
 		}
-		$r = carrier_http($slug, $cat, $acc, 'POST', '/parcels/', [$parcel]);
-		$row = $r[(string) $o['ref']] ?? reset($r);
-		if (empty($row['success']) || empty($row['tracking'])) {
-			fail(422, $cat[0] . ' : ' . ($row['message'] ?? 'colis refusé'));
-		}
-		$res = ['tracking' => (string) $row['tracking'], 'label' => (string) ($row['label'] ?? ''), 'url' => ''];
-	} else {
-		if ($desk && $cat[1] === 'ecotrack') {
-			$commune = ecotrack_desk_commune($commune, ecotrack_communes($slug, $cat, $acc, $wid))
-				?? fail(422, $cat[0] . ' : aucun bureau dans cette wilaya, choisissez la livraison à domicile.');
-			$address = $address ?: 'Stop desk ' . $commune;
-		}
-		$data = ['reference' => (string) $o['ref'], 'telephone' => $phone, 'adresse' => $address, 'commune' => $commune, 'produit' => $products, 'montant' => $amount, 'remarque' => $note, 'stop_desk' => $desk ? 1 : 0];
-		if ($cat[1] === 'noest') {
-			$data += ['api_token' => $acc['token'], 'user_guid' => $acc['guid'] ?? '', 'client' => $name, 'wilaya_id' => $wid, 'type_id' => 1, 'poids' => $kg, 'can_open' => 1];
-			$r = carrier_http($slug, $cat, $acc, 'POST', '/create/order', $data);
-		} else {
-			// shortcut: EcoTrack ne documente aucun champ poids ; « poids » est tenté et le poids est aussi écrit dans la remarque (toujours visible). Retirer l'un des deux une fois vu sur la plateforme.
-			$data['remarque'] = mb_substr($kgTxt . ($note !== '' ? ' · ' . $note : ''), 0, 255);
-			$data += ['nom_client' => $name, 'code_wilaya' => $wid, 'type' => 1, 'boutique' => 'PackLik', 'poids' => $kg];
-			$r = carrier_http($slug, $cat, $acc, 'POST', '/create/order', $data, true);
-		}
-		$tracking = (string) ($r['tracking'] ?? $r['data']['tracking'] ?? '');
-		if ($tracking === '') {
-			fail(422, $cat[0] . ' : ' . ($r['message'] ?? 'aucun numéro de suivi renvoyé'));
-		}
-		$res = [
-			'tracking' => $tracking,
-			'label' => $base . '/get/order/label' . ($cat[1] === 'noest' ? '' : '/') . '?api_token=' . rawurlencode($acc['token']) . '&tracking=' . rawurlencode($tracking),
-			'url' => $cat[1] === 'ecotrack' ? 'https://suivi.ecotrack.dz/suivi/' . rawurlencode($tracking) : '',
-		];
+	} elseif ($desk && $cat[1] === 'ecotrack') {
+		$commune = ecotrack_desk_commune($commune, ecotrack_communes($slug, $cat, $acc, $wid))
+			?? fail(422, $cat[0] . ' : aucun bureau dans cette wilaya, choisissez la livraison à domicile.');
+		$address = $address ?: 'Stop desk ' . $commune;
 	}
-	// le numéro est inscrit tout de suite : si le navigateur plante ici, le colis reste rattaché à la commande
-	tx(function (PDO $db) use ($o, $res) {
-		$cur = rec_data('orders', (string) $o['id']);
-		$cur['tracking'] = $res['tracking'];
-		$cur['label'] = $res['label'];
-		$cur['trackUrl'] = $res['url'];
-		rec_put($db, 'orders', (string) $o['id'], $cur, next_rev($db));
-	});
-	return $res;
+
+	foreach ($parcels as $i => $p) {
+		if (!empty($p['tracking'])) {
+			continue; // créé lors d'un essai précédent interrompu : pas de doublon chez la société
+		}
+		$ref = (string) $o['ref'] . ($split ? '-' . ($i + 1) : '');
+		$amount = $i === 0 ? $total : 0;
+		$kg = max(1, (int) ceil((float) ($p['weight'] ?? 1)));
+		$remark = mb_substr(($split ? 'Colis ' . ($i + 1) . '/' . $nb . ($i ? ' (payé avec le colis 1)' : '') . ($note !== '' ? ' · ' : '') : '') . $note, 0, 255);
+
+		if ($cat[1] === 'yalidine') {
+			$parcel = [
+				'order_id' => $ref, 'firstname' => $parts[0], 'familyname' => $parts[1] ?? $parts[0], 'contact_phone' => $phone,
+				'address' => $address, 'to_commune_name' => $commune, 'to_wilaya_name' => $wilayas[$wid] ?? '',
+				'from_wilaya_name' => $wilayas[(int) ($acc['from'] ?? 16) ?: 16] ?? '',
+				'product_list' => $products, 'price' => $amount, 'freeshipping' => true,
+				'is_stopdesk' => $desk, 'has_exchange' => false, 'do_insurance' => false, 'declared_value' => $amount,
+			];
+			if ($desk) {
+				$parcel['stopdesk_id'] = $stopdesk;
+			}
+			$r = carrier_http($slug, $cat, $acc, 'POST', '/parcels/', [$parcel]);
+			$row = $r[$ref] ?? reset($r);
+			if (empty($row['success']) || empty($row['tracking'])) {
+				fail(422, $cat[0] . ' : ' . ($row['message'] ?? 'colis refusé'));
+			}
+			$res = ['tracking' => (string) $row['tracking'], 'label' => (string) ($row['label'] ?? ''), 'url' => ''];
+		} else {
+			$data = ['reference' => $ref, 'telephone' => $phone, 'adresse' => $address, 'commune' => $commune, 'produit' => $products, 'montant' => $amount, 'remarque' => $remark, 'stop_desk' => $desk ? 1 : 0];
+			if ($cat[1] === 'noest') {
+				$data += ['api_token' => $acc['token'], 'user_guid' => $acc['guid'] ?? '', 'client' => $name, 'wilaya_id' => $wid, 'type_id' => 1, 'poids' => $kg, 'can_open' => 1];
+				$r = carrier_http($slug, $cat, $acc, 'POST', '/create/order', $data);
+			} else {
+				// EcoTrack : le poids va dans « weight » (case Poids du bordereau) ; « poids » n'était pas lu (0,00 kg sur la plateforme)
+				$data += ['nom_client' => $name, 'code_wilaya' => $wid, 'type' => 1, 'boutique' => 'PackLik', 'weight' => $kg];
+				$r = carrier_http($slug, $cat, $acc, 'POST', '/create/order', $data, true);
+			}
+			$tracking = (string) ($r['tracking'] ?? $r['data']['tracking'] ?? '');
+			if ($tracking === '') {
+				fail(422, $cat[0] . ($split ? ' (colis ' . ($i + 1) . '/' . $nb . ')' : '') . ' : ' . ($r['message'] ?? 'aucun numéro de suivi renvoyé'));
+			}
+			$res = [
+				'tracking' => $tracking,
+				'label' => $base . '/get/order/label' . ($cat[1] === 'noest' ? '' : '/') . '?api_token=' . rawurlencode($acc['token']) . '&tracking=' . rawurlencode($tracking),
+				'url' => $cat[1] === 'ecotrack' ? 'https://suivi.ecotrack.dz/suivi/' . rawurlencode($tracking) : '',
+			];
+		}
+		$parcels[$i] = ['tracking' => $res['tracking'], 'label' => $res['label'], 'trackUrl' => $res['url']] + $p;
+		// inscrit tout de suite : si le navigateur plante ici, le colis reste rattaché à la commande (et n'est pas recréé)
+		tx(function (PDO $db) use ($o, $parcels, $split) {
+			$cur = rec_data('orders', (string) $o['id']);
+			if ($split) {
+				$cur['parcels'] = $parcels;
+			}
+			if (!array_filter($parcels, fn($x) => empty($x['tracking']))) { // tous les colis créés : la commande est expédiée
+				$cur['tracking'] = $parcels[0]['tracking'];
+				$cur['label'] = $parcels[0]['label'];
+				$cur['trackUrl'] = $parcels[0]['trackUrl'];
+			}
+			rec_put($db, 'orders', (string) $o['id'], $cur, next_rev($db));
+		});
+	}
+	return ['tracking' => $parcels[0]['tracking'], 'label' => $parcels[0]['label'], 'url' => $parcels[0]['trackUrl'], 'parcels' => $split ? $parcels : null];
 }
 
 /**
- * Annule le colis chez la société de livraison (avant ramassage) et retire le numéro de suivi de la commande.
+ * Annule le(s) colis chez la société de livraison (avant ramassage) et retire le(s) numéro(s) de suivi de la commande.
  * Formats repris des API publiques Yalidine / EcoTrack / Noest, à vérifier avec un vrai compte.
  */
 function carrier_cancel(array $in): array {
 	$o = rec_data('orders', (string) ($in['orderId'] ?? '')) ?? fail(404, 'Commande introuvable.');
-	$tracking = (string) ($o['tracking'] ?? '');
-	if ($tracking === '') {
+	$all = array_values(array_unique(array_filter(array_merge([(string) ($o['tracking'] ?? '')], array_map(fn($p) => (string) ($p['tracking'] ?? ''), array_filter((array) ($o['parcels'] ?? []), 'is_array'))))));
+	if (!$all) {
 		return ['ok' => true];
 	}
 	$slug = (string) ($o['carrier'] ?? '');
 	[, $cat, $acc] = carrier_ctx($slug);
-	if ($cat[1] === 'yalidine') {
-		carrier_http($slug, $cat, $acc, 'DELETE', '/parcels/' . rawurlencode($tracking));
-	} elseif ($cat[1] === 'noest') {
-		carrier_http($slug, $cat, $acc, 'POST', '/delete/order', ['api_token' => $acc['token'], 'user_guid' => $acc['guid'] ?? '', 'tracking' => $tracking]);
-	} else {
-		carrier_http($slug, $cat, $acc, 'DELETE', '/delete/order?tracking=' . rawurlencode($tracking));
+	foreach ($all as $tracking) {
+		if ($cat[1] === 'yalidine') {
+			carrier_http($slug, $cat, $acc, 'DELETE', '/parcels/' . rawurlencode($tracking));
+		} elseif ($cat[1] === 'noest') {
+			carrier_http($slug, $cat, $acc, 'POST', '/delete/order', ['api_token' => $acc['token'], 'user_guid' => $acc['guid'] ?? '', 'tracking' => $tracking]);
+		} else {
+			carrier_http($slug, $cat, $acc, 'DELETE', '/delete/order?tracking=' . rawurlencode($tracking));
+		}
 	}
 	tx(function (PDO $db) use ($o) {
 		$cur = rec_data('orders', (string) $o['id']);
 		$cur['tracking'] = '';
 		$cur['label'] = '';
 		$cur['trackUrl'] = '';
+		if (is_array($cur['parcels'] ?? null)) {
+			$cur['parcels'] = array_map(fn($p) => is_array($p) ? array_diff_key($p, ['tracking' => 1, 'label' => 1, 'trackUrl' => 1]) : $p, $cur['parcels']);
+		}
 		rec_put($db, 'orders', (string) $o['id'], $cur, next_rev($db));
 	});
 	return ['ok' => true];
