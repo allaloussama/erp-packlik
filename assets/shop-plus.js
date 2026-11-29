@@ -146,6 +146,7 @@ codForm = function(items, opts){
   return `<form class="tj-cod" id="tjCod" data-sub="cod" novalidate aria-label="${t('Formulaire de commande')}">
     <div class="tj-cod-title"><span class="ic" ${f.color?`style="background:${esc(f.color)}"`:''}>${ic('cash','lg')}</span><span><strong>${esc(t(f.title))}</strong><span>${esc(t(f.sub))}</span></span></div>
     <div class="tj-cod-grid">${formFields().filter(x=>x.show!==false).map(fieldHtml).join('')}</div>
+    ${opts.options||''}
     <input class="tj-hp" type="text" id="coHp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
     <div class="tj-summary" aria-live="polite">
       <p class="tj-sum-title">${t('Vos produits')}</p>
