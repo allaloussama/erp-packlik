@@ -228,8 +228,11 @@ function carrier_send(array $in): array {
 	}
 	$nb = count($parcels);
 	$amounts = array_values((array) ($in['amounts'] ?? []));
-	if (count($amounts) !== $nb) { // ancien client sans montant par colis : tout sur le colis 1
-		$amounts = array_pad([$total], $nb, 0);
+	if (!$split) {
+		$amounts = [$total];
+	} elseif (count($amounts) !== $nb || abs(array_sum(array_map('floatval', $amounts)) - $total) > 1) {
+		// page ERP ouverte avant la mise à jour (ou ancienne application) : jamais tout le montant sur le colis 1
+		fail(409, 'Montant de chaque colis manquant : rechargez la page de l\'ERP (ou mettez à jour l\'application) puis renvoyez.');
 	}
 
 	$stopdesk = 0;
