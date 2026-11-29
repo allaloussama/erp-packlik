@@ -460,11 +460,12 @@ viewConfList = function(){
 /* ---------- vue « une seule page » : liste à gauche, commande ouverte à droite (statut, infos, historique) ---------- */
 Object.assign(AR, {'Bénéfice':'الربح', 'Coût produits':'تكلفة المنتجات', 'Publicité':'الإشهار', 'Commission':'العمولة', 'acquise':'مكتسب'});
 Object.assign(EN, {'Bénéfice':'Profit', 'Coût produits':'Product cost', 'Publicité':'Ads', 'Commission':'Commission', 'acquise':'earned'});
-/* Bénéfice de la commande (admin seulement) = marge de chaque produit (prix de vente − prix d'achat de la fiche produit) × quantité */
-const orderMargin = o => o.items.reduce((s,i)=>{ const p=PBY[i.pid]; return s + ((+i.price||0) - (p? kCost(p, i.v) : (+i.cost||0)))*i.q; }, 0);
+/* Bénéfice de la commande (admin seulement) = « Marge unitaire » de chaque produit (prix de vente − prix d'achat de la fiche produit ou de sa variante) × quantité */
+const unitMargin = i => { const p=PBY[i.pid]; if(!p) return (+i.price||0)-(+i.cost||0); const v=i.v && p.variants && p.variants.find(x=>x.id===i.v); return v? (+v.price||0)-(+v.cost||0) : (+p.price||0)-(+p.cost||0); };
+const orderMargin = o => o.items.reduce((s,i)=>s+unitMargin(i)*i.q, 0);
 function kProfit(o){
   if(!seesCost()) return ''; const m=orderMargin(o);
-  return `<b class="num ${m>=0?'up':'down'}" title="${esc(o.items.map(i=>{ const p=PBY[i.pid]; return (p? p.name : '—')+' : '+i.q+' × '+dzd((+i.price||0)-(p? kCost(p,i.v) : (+i.cost||0))); }).join(' · '))}">${dzd(m)}</b>`;
+  return `<b class="num ${m>=0?'up':'down'}" title="${esc(o.items.map(i=>{ const p=PBY[i.pid]; return (p? p.name : '—')+' : '+i.q+' × '+dzd(unitMargin(i)); }).join(' · '))}">${dzd(m)}</b>`;
 }
 function kRowItem(o, u){
   const c=CBY[o.customerId]||{}, p=o.items[0] && PBY[o.items[0].pid];
