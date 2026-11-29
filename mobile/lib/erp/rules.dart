@@ -257,7 +257,37 @@ extension Rules on ErpStore {
     if (o['freeShip'] == true) return 0;
     if (o['feeFixed'] != null) return ni(o['feeFixed']);
     final c = carrierOf(o);
-    return baseClientFee(o, c) + (c['chargeOverweight'] == true && modules['weight'] == true ? overweightFee(o) : 0);
+    return parcelsOf(o).fold<int>(0, (t, p) => t + parcelFee(o, c, n(p['weight']).toDouble())); // commande découpée : livraison + surpoids pour chaque colis
+  }
+  int parcelFee(Doc o, Doc c, double w) => baseClientFee(o, c) + (c['chargeOverweight'] == true && modules['weight'] == true ? extraKg(c, w) * ni(c['extraPerKg']) : 0);
+
+  /// parcelAmounts() du site : par colis, ses produits (remise au prorata) + sa livraison + son surpoids ; la somme = orderTotal(o).
+  /// shortcut: le prix d'un pack est réparti à parts égales entre ses unités.
+  List<int> parcelAmounts(Doc o) {
+    final pp = parcelsOf(o);
+    if (pp.length < 2) return [orderTotal(o)];
+    final c = carrierOf(o), val = <int, double>{}, qty = <int, int>{};
+    for (final x in l(o['items'])) {
+      final it = m(x), pr = pby[ni(it['pid'])];
+      final comps = pr != null && pr['packItems'] is List
+          ? [for (final k in l(pr['packItems'])) (pid: ni(m(k)['pid']), q: ni(m(k)['q']) * ni(it['q']))]
+          : [(pid: ni(it['pid']), q: ni(it['q']))];
+      final units = comps.fold<int>(0, (t, k) => t + k.q);
+      for (final k in comps) {
+        val[k.pid] = (val[k.pid] ?? 0) + n(it['price']) * ni(it['q']) * k.q / (units == 0 ? 1 : units);
+        qty[k.pid] = (qty[k.pid] ?? 0) + k.q;
+      }
+    }
+    final sub = orderSub(o), net = sub - discountAmt(o);
+    final prod = [
+      for (final p in pp)
+        (l(p['items']).fold<double>(0, (t, i) { final pid = ni(m(i)['pid']); return t + ((qty[pid] ?? 0) > 0 ? val[pid]! / qty[pid]! * ni(m(i)['q']) : 0); }) * (sub == 0 ? 0 : net / sub)).round(),
+    ];
+    prod[0] += net - prod.fold<int>(0, (t, x) => t + x); // reste d'arrondi sur le colis 1
+    return [
+      for (var i = 0; i < pp.length; i++)
+        prod[i] + (o['freeShip'] == true ? 0 : o['feeFixed'] != null ? (i == 0 ? ni(o['feeFixed']) : 0) : parcelFee(o, c, n(pp[i]['weight']).toDouble())),
+    ];
   }
   List<Doc> parcelsOf(Doc o) => l(o['parcels']).isNotEmpty ? l(o['parcels']).map(m).toList() : [{'n': 1, 'weight': orderWeight(o)}];
   int dhdFeeOf(Doc o) {
@@ -685,7 +715,7 @@ extension Actions on ErpStore {
         try {
           await syncNow();
           final r = await net.call('carrier.send', {
-            'orderId': o['id'], 'amount': orderTotal(o), 'weight': orderWeight(o),
+            'orderId': o['id'], 'amount': orderTotal(o), 'amounts': parcelAmounts(o), 'weight': orderWeight(o),
             'products': expand(l(o['items'])).map((i) => '${i.q}x ${s(pby[i.pid]?['name'])}').join(', '),
           });
           // sinon une copie locale non synchronisée écrase le vrai suivi et le bordereau

@@ -688,7 +688,20 @@ function baseShip(o, c){ const w=WBY[o.wilaya]; if(!w) return 0; const b = o.del
 function baseClientFee(o, c){ const w=WBY[o.wilaya]; if(!w) return 0; const b = o.delivery==='home'? w.home : w.desk; return Math.round(b*(c.feeFactor||1)/10)*10; }
 function parcelsOf(o){ return o.parcels && o.parcels.length? o.parcels : [{n:1, weight:orderWeight(o), items:expand(o.items)}]; }
 function overweightFee(o){ const c=carrierOf(o); return extraKg(c, orderWeight(o))*(c.extraPerKg||0); }
-function feeOf(o){ if(o.freeShip) return 0; if(o.feeFixed!=null) return o.feeFixed; const c=carrierOf(o); return baseClientFee(o,c) + (c.chargeOverweight && SETTINGS.modules.weight? overweightFee(o) : 0); }
+function feeOf(o){ if(o.freeShip) return 0; if(o.feeFixed!=null) return o.feeFixed; const c=carrierOf(o); return parcelsOf(o).reduce((s,p)=>s+parcelFee(o,c,p.weight),0); } // commande découpée : livraison + surpoids pour chaque colis
+function parcelFee(o, c, w){ return baseClientFee(o,c) + (c.chargeOverweight && SETTINGS.modules.weight? extraKg(c,w)*(c.extraPerKg||0) : 0); }
+/* Montant à encaisser par colis : ses produits (remise au prorata) + sa livraison + son surpoids ; la somme = orderTotal(o).
+   shortcut: le prix d'un pack est réparti à parts égales entre ses unités ; à affiner si un pack mélange produits chers et bon marché. */
+function parcelAmounts(o){
+  const P=parcelsOf(o); if(P.length<2) return [orderTotal(o)];
+  const c=carrierOf(o), unit={};
+  o.items.forEach(it=>{ const pr=PBY[it.pid], comps=pr && pr.packItems? pr.packItems.map(x=>({pid:x.pid, q:x.q*it.q})) : [{pid:it.pid, q:it.q}], n=comps.reduce((s,x)=>s+x.q,0)||1; comps.forEach(x=>{ const u=unit[x.pid]||(unit[x.pid]={v:0, q:0}); u.v+=it.price*it.q*x.q/n; u.q+=x.q; }); });
+  const sub=orderSub(o), net=sub-discountAmt(o);
+  const prod=P.map(p=>Math.round(p.items.reduce((s,i)=>{ const u=unit[i.pid]; return s+(u&&u.q? u.v/u.q*i.q : 0); },0)*(sub? net/sub : 0)));
+  prod[0]+=net-prod.reduce((s,x)=>s+x,0); // reste d'arrondi sur le colis 1
+  const fee=o.freeShip? P.map(()=>0) : o.feeFixed!=null? P.map((_,i)=>i? 0 : +o.feeFixed) : P.map(p=>parcelFee(o,c,p.weight));
+  return P.map((_,i)=>prod[i]+fee[i]);
+}
 function dhdFeeOf(o){ if(o.dhdFixed!=null) return o.dhdFixed; const c=carrierOf(o); return parcelsOf(o).reduce((s,p)=>s + baseShip(o,c) + (SETTINGS.modules.weight? extraKg(c,p.weight)*(c.extraPerKg||0) : 0), 0); }
 function canSplit(o){ return ['admin','gerant'].includes(S.role) && !o.tracking && !(o.parcels||[]).some(p=>p.tracking); } // découpage modifiable tant qu'aucun colis n'est créé chez la société
 function needsSplit(o){ const c=carrierOf(o); return SETTINGS.modules.weight && !(o.parcels && o.parcels.length>1) && orderWeight(o) > c.maxParcelKg; }
@@ -2559,7 +2572,7 @@ const A = {
     const loss=returnLoss(o); CASH_MOVES.unshift({at:Date.now(), box:'security', amount:-loss, type:'Perte retour (aller-retour DHD + pub)', ref:o.ref, note:'', who:me().name}); CBX.security.balance-=loss;
     closeModal(); toast(o.ref+' '+t('réceptionnée'),'ok'); render(); },
   printLabel:(el)=>{ const o=curOrder(el); const c=CBY[o.customerId]; const cr=carrierOf(o); const P=parcelsOf(o);
-    openModal(modalTpl(t('Étiquette')+' — '+esc(t(cr.name)), P.map(p=>`<div style="border:2px dashed var(--ink);border-radius:8px;padding:16px;font-family:monospace;margin-bottom:12px" dir="ltr"><div class="row between"><b style="font-size:18px">${esc(cr.name)}</b><b>${o.delivery==='home'?'DOMICILE':'STOP DESK'}</b></div><svg viewBox="0 0 300 50" width="100%" height="50" aria-label="code-barres">${Array.from({length:60},(_,i)=>`<rect x="${i*5}" y="0" width="${(i*7%3)+1}" height="50" fill="#000"/>`).join('')}</svg><div style="text-align:center;font-weight:700">${(p.tracking||o.tracking)||'—'}</div><div class="row between"><b>COLIS ${p.n}/${P.length}</b><b>${kg(p.weight)}</b></div><hr><div><b>${t('Destinataire')}</b> : ${esc(c.name)}<br>${esc(c.phone)}<br>${esc(o.address)}, ${esc(o.commune)}<br>${WBY[o.wilaya].code} - ${esc(WBY[o.wilaya].fr)}</div><hr><div><b>COD : ${p.n===1? nf(orderTotal(o))+' DZD' : '0 DZD'}</b> · ${t('Réf.')} ${o.ref}</div><div class="xs">${t('Expéditeur')} : PackLik, Douéra, Alger · ${COMPANY.phone1}</div></div>`).join(''), `<button class="btn" data-a="closeModal">${t('Fermer')}</button><button class="btn primary" data-a="printPage">${ic('print','sm')} ${t('Imprimer')}</button>`)); },
+    openModal(modalTpl(t('Étiquette')+' — '+esc(t(cr.name)), P.map(p=>`<div style="border:2px dashed var(--ink);border-radius:8px;padding:16px;font-family:monospace;margin-bottom:12px" dir="ltr"><div class="row between"><b style="font-size:18px">${esc(cr.name)}</b><b>${o.delivery==='home'?'DOMICILE':'STOP DESK'}</b></div><svg viewBox="0 0 300 50" width="100%" height="50" aria-label="code-barres">${Array.from({length:60},(_,i)=>`<rect x="${i*5}" y="0" width="${(i*7%3)+1}" height="50" fill="#000"/>`).join('')}</svg><div style="text-align:center;font-weight:700">${(p.tracking||o.tracking)||'—'}</div><div class="row between"><b>COLIS ${p.n}/${P.length}</b><b>${kg(p.weight)}</b></div><hr><div><b>${t('Destinataire')}</b> : ${esc(c.name)}<br>${esc(c.phone)}<br>${esc(o.address)}, ${esc(o.commune)}<br>${WBY[o.wilaya].code} - ${esc(WBY[o.wilaya].fr)}</div><hr><div><b>COD : ${nf(parcelAmounts(o)[P.indexOf(p)])} DZD</b> · ${t('Réf.')} ${o.ref}</div><div class="xs">${t('Expéditeur')} : PackLik, Douéra, Alger · ${COMPANY.phone1}</div></div>`).join(''), `<button class="btn" data-a="closeModal">${t('Fermer')}</button><button class="btn primary" data-a="printPage">${ic('print','sm')} ${t('Imprimer')}</button>`)); },
   printPage:()=>window.print(),
   goCall:(el)=>{ location.hash='#/erp/appel/'+el.dataset.id; },
   nextCall:()=>{ const cur=drawerOrder(); if(cur) unlockOrder(cur); S.drawer=null; const n=nextForAgent(); if(n) location.hash='#/erp/appel/'+n.id; else { toast(t('Votre file est vide'),'ok'); location.hash='#/erp/mafile'; } },

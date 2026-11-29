@@ -199,7 +199,7 @@ function carrier_fees(string $id): array {
 /**
  * Crée le(s) colis chez le transporteur et inscrit le(s) numéro(s) de suivi sur la commande.
  * Commande découpée (`parcels`, 2 colis ou plus) : un bordereau par colis, même client / téléphone / commune,
- * seul le poids change ; le montant à encaisser est sur le colis 1, les autres à 0 (le client paie une fois).
+ * seul le poids change ; chaque colis encaisse ses produits + sa livraison + son surpoids (`amounts`, calculés par l'ERP).
  * Le montant à encaisser vient de l'écran d'expédition (rôles admin / gérant).
  */
 function carrier_send(array $in): array {
@@ -227,6 +227,10 @@ function carrier_send(array $in): array {
 		$parcels = [['n' => 1, 'weight' => (float) ($in['weight'] ?? 1)]];
 	}
 	$nb = count($parcels);
+	$amounts = array_values((array) ($in['amounts'] ?? []));
+	if (count($amounts) !== $nb) { // ancien client sans montant par colis : tout sur le colis 1
+		$amounts = array_pad([$total], $nb, 0);
+	}
 
 	$stopdesk = 0;
 	if ($cat[1] === 'yalidine') {
@@ -251,9 +255,9 @@ function carrier_send(array $in): array {
 			continue; // créé lors d'un essai précédent interrompu : pas de doublon chez la société
 		}
 		$ref = (string) $o['ref'] . ($split ? '-' . ($i + 1) : '');
-		$amount = $i === 0 ? $total : 0;
+		$amount = max(0, (int) round((float) $amounts[$i]));
 		$kg = max(1, (int) ceil((float) ($p['weight'] ?? 1)));
-		$remark = mb_substr(($split ? 'Colis ' . ($i + 1) . '/' . $nb . ($i ? ' (payé avec le colis 1)' : '') . ($note !== '' ? ' · ' : '') : '') . $note, 0, 255);
+		$remark = mb_substr(($split ? 'Colis ' . ($i + 1) . '/' . $nb . ($note !== '' ? ' · ' : '') : '') . $note, 0, 255);
 
 		if ($cat[1] === 'yalidine') {
 			$parcel = [
