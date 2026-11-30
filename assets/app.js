@@ -1886,7 +1886,7 @@ const MATRIX = {
 };
 function viewTeam(){
   const canEdit = isAdmin();
-  const staff = USERS.filter(u=>u.role!=='fournisseur' && (S.role!=='manager' || u.role==='agent' || u.id===3));
+  const staff = USERS.filter(u=>(S.role!=='manager' || u.role==='agent' || u.id===3));
   const body = `
     ${card(t('Membres'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Nom')}</th><th>${t('Rôle')}</th><th>${t('Téléphone')}</th><th>${t('E-mail')}</th><th>${t('Équipe')}</th><th>${t('Horaires')}</th><th>${t('Statut')}</th>${canEdit?`<th>${t('Rémunération')}</th>`:''}<th></th></tr></thead><tbody>
     ${staff.map(u=>`<tr><td>${agentCell(u.id)}</td><td><span class="badge ${u.role==='admin'?'dark':u.role==='agent'?'kraft':'blue'}">${t(ROLE_LABEL[u.role])}</span></td><td dir="ltr" class="small">${u.phone}</td><td class="small">${u.email}</td><td class="small">${u.teamId? esc((TEAMS[0]||{}).name||''):'—'}</td><td class="small">${u.hours||'08:00–17:00'}</td><td>${u.role==='agent'? `<div class="seg"><button class="${u.online&&!u.pause?'on':''}" data-a="agentState" data-id="${u.id}" data-v="online">${t('En ligne')}</button><button class="${u.pause?'on':''}" data-a="agentState" data-id="${u.id}" data-v="pause">${t('Pause')}</button><button class="${!u.online&&!u.pause?'on':''}" data-a="agentState" data-id="${u.id}" data-v="off">${t('Hors ligne')}</button></div>` : `<span class="badge ${u.active?'green':''}">${u.active?t('Actif'):t('Inactif')}</span>`}</td>${canEdit?`<td class="small">${u.role==='agent'? dzd(u.fixed)+' + '+u.perDelivery+' / '+t('livrée')+' + '+u.upsellPct+' % upsell' : '—'}</td>`:''}<td>${canEdit?`<button class="btn sm ghost" data-a="memberEdit" data-id="${u.id}">${ic('edit','sm')}</button>`:''}</td></tr>`).join('')}
