@@ -2,6 +2,13 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 7 décembre 2026 — Versements EcoTrack lus par l'API
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Séparer l'argent du fournisseur sans saisir les versements à la main | Le statut EcoTrack `payed` (« Payé au vendeur ») devient l'étape `paid` (`encaissed` = argent encore chez la société → reste « Livrée »). « Synchroniser » (admin) relit aussi les commandes livrées : une commande payée passe « Encaissée », regroupée dans un versement `VDHD-…` par société et par jour du paiement ; la répartition dans les caisses (dont la Réserve fournisseur) et la part « À régler » du fournisseur se font seules. Frais = estimation de l'ERP (l'API ne donne ni n° de transaction ni frais réels). À confirmer au premier vrai versement | `api/carriers.php` (`carrier_step`), `assets/kando-track.js` (`A.dhdSync`), `tests/carriers.php` |
+| Voir, pour chaque versement (« Facturation » EcoTrack), mon bénéfice et l'argent du fournisseur | Comptabilité → onglet versements : colonnes Encaissé, Frais de livraison, Net reçu (décharge), Part fournisseur (détail par fournisseur s'il y en a plusieurs), Bénéfice, Écart, ligne Total. Champ « N° transaction » (ex. 644302) et champ « Net reçu » : saisir le Net recouvert de la décharge remplace les frais estimés (écart = net estimé − net reçu, à justifier s'il est positif) (colonne Frais). Bénéfice = prix de vente des produits (remise déduite) − prix d'achat, sans livraison, pub ni commissions (demande du propriétaire) | `assets/erp-plus.js` (`dhdPayCalc`, `dhdPayHtml`, `CH.dhdExt`, `CH.dhdNet`) |
+
 ## 29 novembre 2026 — Commandes de plus de 20 kg : un bordereau par colis
 
 | Demande | Ce qui a été fait | Où |

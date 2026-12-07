@@ -374,10 +374,41 @@ const _viewAccounting = viewAccounting;
 viewAccounting = function(){
   let h=_viewAccounting();
   if(S.ui.acc.tab==='tiers') h=h.replace(/(<div class="tabs">[\s\S]*?<\/div>)[\s\S]*?<\/section>/, (m,tabs)=>tabs+tiersHtml()+'</section>');
+  if(S.ui.acc.tab==='dhd') h=h.replace(/(<div class="tabs">[\s\S]*?<\/div>)<div class="tbl-wrap">[\s\S]*?<\/table><\/div>/, (m,tabs)=>tabs+dhdPayHtml());
   if(S.ui.acc.tab==='journal') h=h.replace(/<span class="small muted">(\d+) [^<]*<\/span>/, (m,n)=>`<span class="small muted">${n} ${t('écritures')} · <span class="badge green">${ic('zap','sm')} ${t('générées automatiquement')}</span></span>`);
   return h;
 };
 ERP_VIEWS.admin.compta = ()=>viewAccounting();
+
+/* Versements de la société de livraison : pour chacun, part des fournisseurs et bénéfice.
+   « Net reçu » saisi depuis la décharge (ex. EcoTrack) → l'écart corrige les frais estimés, donc le bénéfice. */
+function dhdPayCalc(p){
+  const os=p.orderIds.map(id=>ORDERS.find(o=>o.id===id)).filter(Boolean);
+  const brut=os.reduce((s,o)=>s+orderTotal(o),0), estFee=os.reduce((s,o)=>s+dhdFeeOf(o),0);
+  const sup={}; os.forEach(o=>o.items.forEach(i=>{ const k=supOf(i.pid); sup[k]=(sup[k]||0)+(i.cost||0)*i.q; }));
+  const supTotal=Object.values(sup).reduce((a,b)=>a+b,0);
+  // bénéfice = prix de vente des produits (remise déduite) − prix d'achat ; livraison, pub et commissions à part
+  return {os, brut, fee:estFee+(p.gap||0), estNet:brut-estFee, sup, supTotal, profit:os.reduce((s,o)=>s+finOf(o).products,0)-supTotal};
+}
+function dhdPayHtml(){
+  const L=DHD_PAYMENTS.slice().sort((a,b)=>b.at-a.at).map(p=>[p,dhdPayCalc(p)]);
+  const tot=L.reduce((a,[,c])=>({brut:a.brut+c.brut, fee:a.fee+c.fee, sup:a.sup+c.supTotal, profit:a.profit+c.profit}), {brut:0,fee:0,sup:0,profit:0});
+  const supCell=c=>`<b>${dzd(c.supTotal)}</b>${SUPPLIERS.length>1? Object.entries(c.sup).map(([k,v])=>`<div class="xs muted">${esc(supName(+k))} : ${dzd(v)}</div>`).join('') : ''}`;
+  const gapCell=p=>!p.gap? `<span class="badge green">${t('OK')}</span>` : p.gap<0? `<span class="badge green">+${dzd(-p.gap)}</span>` : `<span class="badge red">${dzd(p.gap)}</span>${p.justified?'<span class="badge green">'+t('Justifié')+'</span>':`<button class="btn sm" data-a="gapJustify" data-id="${p.id}">${t('Justifier')}</button>`}`;
+  return `<div class="card-b small muted" style="padding-bottom:0">${t('Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = prix de vente des produits − prix d\'achat (sans la livraison). Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.')}</div>
+  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Versement')}</th><th>${t('Date')}</th><th>${t('Colis payés')}</th><th class="r">${t('Encaissé')}</th><th class="r">${t('Frais de livraison')}</th><th class="r">${t('Net reçu (décharge)')}</th><th class="r">${t('Part fournisseur')}</th><th class="r">${t('Bénéfice')}</th><th>${t('Écart')}</th></tr></thead><tbody>${L.map(([p,c])=>`<tr>
+    <td><b>${p.id}</b><input class="input xs" style="width:110px;margin-top:4px" dir="ltr" placeholder="${t('N° transaction')}" value="${esc(p.ext||'')}" data-ch="dhdExt" data-id="${p.id}" aria-label="${t('N° de transaction de la société de livraison')}"></td>
+    <td class="small">${fDate(p.at)}</td><td class="small">${c.os.length} · <span class="xs muted">${c.os.map(o=>o.ref).join(', ')}</span></td>
+    <td class="r num">${dzd(c.brut)}</td><td class="r num down">${dzd(c.fee)}</td>
+    <td class="r"><input class="input num" type="number" min="0" style="width:110px" placeholder="${nf(c.estNet)}" value="${p.realNet??''}" data-ch="dhdNet" data-id="${p.id}" aria-label="${t('Net reçu (décharge)')}"></td>
+    <td class="r num">${supCell(c)}</td><td class="r num ${c.profit<0?'down':'up'}"><b>${dzd(c.profit)}</b></td><td>${gapCell(p)}</td></tr>`).join('') || emptyRow(9,'Aucun versement')}
+    ${L.length? `<tr style="font-weight:800;background:var(--kraft-ll)"><td colspan="3">${t('Total')}</td><td class="r num">${dzd(tot.brut)}</td><td class="r num down">${dzd(tot.fee)}</td><td class="r num">${dzd(tot.brut-tot.fee)}</td><td class="r num">${dzd(tot.sup)}</td><td class="r num ${tot.profit<0?'down':'up'}">${dzd(tot.profit)}</td><td></td></tr>`:''}</tbody></table></div>`;
+}
+CH.dhdExt = el=>{ const p=DHD_PAYMENTS.find(x=>x.id===el.dataset.id); if(p) p.ext=el.value.trim(); };
+CH.dhdNet = el=>{ const p=DHD_PAYMENTS.find(x=>x.id===el.dataset.id); if(!p) return; const v=el.value===''? null : Math.max(0,+el.value||0);
+  p.realNet=v; p.gap = v===null? 0 : dhdPayCalc({...p, gap:0}).estNet - v; p.justified=false;
+  p.gapNote = p.gap>0? 'Écart à justifier : '+nf(p.gap)+' DZD' : '';
+  log('Net reçu du versement', p.id, v===null? '—' : dzd(v)); render(); };
 
 /* ============================================================
    MENU DE L'ADMIN RÉORGANISABLE : glisser-déposer (ou flèches) des rubriques et des groupes.
@@ -462,3 +493,5 @@ A.kCancelShip = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); if(!kCanShi
   const api_=carrierHasApi(carrierOf(o)) && o.tracking;
   openModal(modalTpl(t('Annuler l\'envoi')+' · '+esc(o.ref), `<ul class="small" style="margin:0;padding-inline-start:18px;line-height:1.8"><li>${api_? t('Le colis est supprimé chez')+' <b>'+esc(kCarrierName(carrierOf(o)))+'</b>' : t('Le numéro de suivi est retiré de la commande')}</li><li>${t('La commande revient dans « Commandes à confirmer » avec le statut « En attente »')}</li><li>${t('Le stock est réintégré')}</li></ul>`,
     `<button class="btn" data-a="closeModal">${t('Garder l\'envoi')}</button><button class="btn red" data-a="kCancelShipGo" data-id="${o.id}">${ic('undo','sm')} ${t('Annuler l\'envoi')}</button>`)); };
+Object.assign(AR, {'Encaissé':'المقبوض', 'Frais de livraison':'رسوم التوصيل', 'Net reçu (décharge)':'الصافي المستلم (الوصل)', 'Part fournisseur':'نصيب المورد', 'Bénéfice':'الربح', 'N° transaction':'رقم المعاملة', 'N° de transaction de la société de livraison':'رقم معاملة شركة التوصيل', 'Aucun versement':'لا توجد دفعات',
+  'Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = prix de vente des produits − prix d\'achat (sans la livraison). Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.':'نصيب المورد = سعر شراء المنتجات المسلَّمة (يذهب إلى احتياطي المورد). الربح = سعر بيع المنتجات − سعر الشراء (بدون التوصيل). أدخل «الصافي المستلم» من وصل الدفع لتعويض الرسوم التقديرية بالرسوم الحقيقية.'});

@@ -359,7 +359,8 @@ function carrier_step(string $key, string $label): string {
 		(bool) preg_match('/retour|return/', $s) => 'returning',
 		(bool) preg_match('/tentative|echec|echoue|attempt|en alerte/', $s) => 'failed',
 		(bool) preg_match('/dispatched_to_driver|sorti en livraison|pret pour livreur|en livraison|avec le livreur/', $s) => 'outfor',
-		(bool) preg_match('/livred|encaiss|recouvert|payed|livre\b|livree/', $s) => 'delivered',
+		(bool) preg_match('/\bpayed\b|paye au vendeur/', $s) => 'paid', // EcoTrack : argent versé au vendeur (« encaissed » = encore chez la société)
+		(bool) preg_match('/livred|encaiss|recouvert|livre\b|livree/', $s) => 'delivered',
 		(bool) preg_match('/pas encore|order_information|prete?_a_expedier|pret a expedier|en preparation/', $s) => 'sent',
 		(bool) preg_match('/picked|ramasse/', $s) => 'picked',
 		(bool) preg_match('/accepted_by_carrier|transfert|expedie|centre|wilaya|transit|station/', $s) => 'transit',

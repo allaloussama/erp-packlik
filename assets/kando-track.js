@@ -84,18 +84,31 @@ A.kCopy = el=>{ navigator.clipboard && navigator.clipboard.writeText(el.dataset.
 /* ---------- lecture des statuts chez les sociétés reliées par API ---------- */
 const K_ORDER = ['sent','picked','transit','outfor','failed','delivered','returning','returned'];
 A.dhdSync = async()=>{
-  const list = ORDERS.filter(o=>kCancellable(o) && o.tracking && carrierHasApi(carrierOf(o)));
+  // livrées aussi (admin seul : le versement remplit les caisses, réservées à l'admin côté serveur)
+  const list = ORDERS.filter(o=>(kCancellable(o) || (o.status==='delivered' && isAdmin())) && o.tracking && carrierHasApi(carrierOf(o)));
+  const batches = {};
   if(!list.length){ S.lastSync=Date.now(); toast(t('Aucun colis à synchroniser : la lecture automatique demande une société reliée par API.'),'ok'); render(); return; }
   S.ui.kt.syncing=true; render(); let moved=0, errs=0;
   for(const o of list){
     try{
       const r = await api('carrier.track', {orderId:o.id}); if(!r.step) continue;
-      const last=r.events[0]; o.carrierStatus = last.status; const step = r.step==='returned'? 'returning' : r.step;
+      const last=r.events[0]; o.carrierStatus = last.status; let step = r.step==='returned'? 'returning' : r.step;
+      if(step==='paid'){ // payée au vendeur : d'abord « livrée », puis versement groupé par société et par jour (≈ une transaction EcoTrack)
+        if(isAdmin()){ const day=(last.date||'').slice(0,10) || new Date().toISOString().slice(0,10), key=o.carrier+'|'+day; (batches[key]=batches[key]||{key, day, at:Date.parse((last.date||'').replace(' ','T'))||Date.now(), os:[]}).os.push(o); }
+        step='delivered';
+      }
       if(step===o.status || (K_ORDER.indexOf(step) < K_ORDER.indexOf(o.status) && step!=='failed')) continue;
       if(step==='failed') kFailQuiet(o, last.status); else setStatus(o, step, carrierOf(o).name+' : '+last.status+(last.place?' · '+last.place:''));
       moved++;
     }catch(e){ errs++; }
   }
+  // shortcut: frais = estimation de l'ERP (dhdFeeOf), l'API ne donne ni la transaction ni les frais réels ; écart éventuel à justifier dans Finance
+  Object.values(batches).forEach(b=>{
+    const os=b.os.filter(o=>o.status==='delivered'); if(!os.length) return;
+    let p=DHD_PAYMENTS.find(x=>x.apiKey===b.key);
+    if(!p){ p={id:'VDHD-'+(2260+DHD_PAYMENTS.length), at:b.at, orderIds:[], gap:0, apiKey:b.key}; DHD_PAYMENTS.push(p); }
+    os.forEach(o=>{ p.orderIds.push(o.id); o.dhdPaymentId=p.id; setStatus(o,'paid', carrierOf(o).name+' : versement du '+b.day+' ('+p.id+')'); o.times.paid=b.at; moved++; });
+  });
   S.ui.kt.syncing=false; S.lastSync=Date.now(); toast(t('Statuts mis à jour')+' : '+moved+(errs? ' · '+errs+' '+t('erreur(s)'):''), errs?'bad':'ok'); render(); queueSync();
 };
 
