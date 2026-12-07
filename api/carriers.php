@@ -222,6 +222,15 @@ function carrier_send(array $in): array {
 	$base = carrier_base($slug, $cat);
 
 	$parcels = array_values(array_filter((array) ($o['parcels'] ?? []), 'is_array'));
+	// découpage validé à l'écran, envoyé avec la demande : il prime sur la base (la synchro peut ne pas l'avoir encore enregistré),
+	// sauf si un colis a déjà été créé lors d'un essai précédent
+	if (array_key_exists('parcels', $in) && !array_filter($parcels, fn($p) => !empty($p['tracking']))) {
+		$parcels = array_map(fn($p) => [
+			'n' => (int) ($p['n'] ?? 0),
+			'weight' => (float) ($p['weight'] ?? 0),
+			'items' => array_map(fn($i) => ['pid' => (int) ($i['pid'] ?? 0), 'q' => (int) ($i['q'] ?? 0)], array_values(array_filter((array) ($p['items'] ?? []), 'is_array'))),
+		], array_values(array_filter((array) $in['parcels'], 'is_array')));
+	}
 	$split = count($parcels) > 1;
 	if (!$split) { // poids de la commande (kg) calculé par l'ERP
 		$parcels = [['n' => 1, 'weight' => (float) ($in['weight'] ?? 1)]];

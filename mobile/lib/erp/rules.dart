@@ -331,7 +331,7 @@ extension Rules on ErpStore {
     for (var i = 0; i < pp.length; i++) {
       pp[i]['n'] = i + 1;
     }
-    o['parcels'] = pp.length > 1 ? pp : null;
+    o['parcels'] = pp.isEmpty ? null : pp; // gardé même à 1 colis : l'envoi respecte le découpage validé
     hist(o, 'Commande découpée', '${pp.length} colis : ${pp.map((p) => '${n(p['weight']).toString().replaceAll('.', ',')} kg').join(' + ')}', 'blue');
     this.log('Découpage colis', s(o['ref']), '${pp.length} colis'); // this. : sinon log() de dart:math
     touch();
@@ -345,7 +345,9 @@ extension Rules on ErpStore {
 
   /// canSplit() du site : découpage modifiable tant qu'aucun colis n'est créé chez la société.
   bool canSplit(Doc o) => ['admin', 'gerant'].contains(role) && s(o['tracking']).isEmpty && !l(o['parcels']).any((p) => s(m(p)['tracking']).isNotEmpty);
-  bool needsSplit(Doc o) => modules['weight'] == true && !(l(o['parcels']).length > 1) && orderWeight(o) > n(carrierOf(o)['maxParcelKg']);
+  /// Poids max par colis : 16 kg à domicile, 25 kg au bureau.
+  double maxKgOf(Doc o) => o['delivery'] == 'desk' ? 25 : 16;
+  bool needsSplit(Doc o) => modules['weight'] == true && l(o['parcels']).isEmpty && orderWeight(o) > maxKgOf(o); // un découpage validé (même 1 colis) n'est plus redécoupé
   int orderTotal(Doc o) => orderSub(o) - discountAmt(o) + feeOf(o);
   int returnLoss(Doc o) => dhdFeeOf(o) * 2 + ni(settings['adCostPerDelivered'] ?? 700);
 
@@ -656,6 +658,7 @@ extension Actions on ErpStore {
   // ----- modification de la commande sur l'écran d'appel -----
   void setDelivery(Doc o, String v) {
     o['delivery'] = v;
+    o['parcels'] = null; // le poids max change avec le type de livraison
     touch();
   }
 
@@ -702,7 +705,7 @@ extension Actions on ErpStore {
         continue;
       }
       if (needsSplit(o)) { // > poids max : découpage automatique (modifiable avant l'envoi)
-        final pp = proposeParcels(o, n(carrierOf(o)['maxParcelKg']).toDouble());
+        final pp = proposeParcels(o, maxKgOf(o));
         if (pp.length > 1) saveSplit(o, pp);
       }
       final chk = preSendCheck(o);
@@ -715,7 +718,7 @@ extension Actions on ErpStore {
         try {
           await syncNow();
           final r = await net.call('carrier.send', {
-            'orderId': o['id'], 'amount': orderTotal(o), 'amounts': parcelAmounts(o), 'weight': orderWeight(o),
+            'orderId': o['id'], 'amount': orderTotal(o), 'amounts': parcelAmounts(o), 'parcels': o['parcels'], 'weight': orderWeight(o),
             'products': expand(l(o['items'])).map((i) => '${i.q}x ${s(pby[i.pid]?['name'])}').join(', '),
           });
           // sinon une copie locale non synchronisée écrase le vrai suivi et le bordereau

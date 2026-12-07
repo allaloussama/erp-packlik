@@ -255,7 +255,6 @@ class _CarrierCardState extends State<_CarrierCard> {
           if (_open) ...[
             NumTile('Poids inclus (kg)', n(c['baseKg']), (v) => set('baseKg', v), decimal: true),
             NumTile('Prix par kg en plus (DZD)', n(c['extraPerKg']), (v) => set('extraPerKg', v)),
-            NumTile('Poids max par colis (kg)', n(c['maxParcelKg']), (v) => set('maxParcelKg', v)),
             NumTile('Coefficient tarifaire', n(c['feeFactor']), (v) => set('feeFactor', v), decimal: true),
             SwitchListTile(dense: true, value: c['chargeOverweight'] == true, onChanged: (v) => set('chargeOverweight', v), title: const Text('Facturer le surpoids au client')),
             if (c['internal'] != true) SwitchListTile(dense: true, value: c['desk'] == true, onChanged: (v) => set('desk', v), title: const Text('Propose le bureau (stop desk)')),

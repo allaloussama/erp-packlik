@@ -392,7 +392,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 if (x['courierId'] != null) Row2('Livreur', s(st.cub[ni(x['courierId'])]?['name'])),
                 Row2('Numéro de suivi', s(x['tracking']), ltr: true),
                 Row2('Colis', st.parcelsOf(x).length > 1 ? '${st.parcelsOf(x).length} (${st.parcelsOf(x).map((p) => '${n(p['weight']).toString().replaceAll('.', ',')} kg').join(' + ')})' : '1'),
-                if (st.needsSplit(x)) Row2('À découper', '> ${kgTxt(n(cr['maxParcelKg']))} kg par colis'),
+                if (st.needsSplit(x)) Row2('À découper', '> ${kgTxt(st.maxKgOf(x))} kg par colis'),
                 if (st.canSplit(x))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),

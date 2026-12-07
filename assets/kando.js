@@ -284,7 +284,7 @@ CH.kRow = el=>{
   const o=ORDERS.find(x=>x.id===+el.dataset.id); if(!o) return; const f=el.dataset.f, v=el.value;
   if(f==='wilaya'){ o.wilaya=+v; o.commune=''; o.parcels=null; if(!o.carrier) o.carrier=autoCarrier(o); hist(o,'Wilaya modifiée', wName(o.wilaya)); }
   else if(f==='commune') o.commune=v;
-  else if(f==='delivery'){ o.delivery=v; hist(o,'Type de livraison', v==='home'?'Domicile':'Bureau'); }
+  else if(f==='delivery'){ o.delivery=v; o.parcels=null; hist(o,'Type de livraison', v==='home'?'Domicile':'Bureau'); }
   else if(f==='agent') reassign(o, +v||null, 'Choix manuel');
   else if(f==='tracker') o.trackerId = +v||null;
   else if(f==='tracking'){ o.tracking=v.trim(); hist(o,'Numéro de suivi saisi', o.tracking,'blue'); }
@@ -517,11 +517,11 @@ async function shipOrders(list){
   let ok=0; const ko=[];
   for(const o of list){
     if(!['toprep','ready'].includes(o.status)){ ko.push(o.ref+' : '+t('Confirmez la commande avant l\'envoi')); continue; }
-    if(needsSplit(o)){ const P=proposeParcels(o, carrierOf(o).maxParcelKg); if(P.length>1){ o.parcels=P; hist(o,'Commande découpée',P.length+' colis : '+P.map(p=>kg(p.weight)).join(' + '),'blue'); } } // > poids max : découpage automatique (modifiable avant l'envoi)
+    if(needsSplit(o)){ const P=proposeParcels(o, maxKgOf(o)); if(P.length>1){ o.parcels=P; hist(o,'Commande découpée',P.length+' colis : '+P.map(p=>kg(p.weight)).join(' + '),'blue'); } } // > poids max : découpage automatique (modifiable avant l'envoi)
     const chk = preSendCheck(o); if(chk.length){ ko.push(o.ref+' : '+chk.map(t).join(', ')); continue; }
     const cr = carrierOf(o);
     if(carrierHasApi(cr) && !o.tracking){
-      try{ await syncNow(); const r=await api('carrier.send', {orderId:o.id, amount:orderTotal(o), amounts:parcelAmounts(o), weight:orderWeight(o), products:expand(o.items).map(i=>i.q+'x '+PBY[i.pid].name).join(', ')});
+      try{ await syncNow(); const r=await api('carrier.send', {orderId:o.id, amount:orderTotal(o), amounts:parcelAmounts(o), parcels:o.parcels||null, weight:orderWeight(o), products:expand(o.items).map(i=>i.q+'x '+PBY[i.pid].name).join(', ')});
         Object.assign(o, {tracking:r.tracking, label:r.label, trackUrl:r.url}); // sinon une copie locale non synchronisée écrase le vrai suivi et le bordereau
         if(r.parcels) o.parcels=r.parcels; // un numéro de suivi et un bordereau par colis
         await syncNow(); }

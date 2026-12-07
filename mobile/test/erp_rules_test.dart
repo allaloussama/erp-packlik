@@ -240,6 +240,15 @@ void main() {
     expect(st.needsSplit(o), isFalse);
     st.resetSplit(o);
     expect(o['parcels'], isNull);
+    st.pby[1]!['weight'] = 4000; // 20 kg : > 16 kg à domicile, ≤ 25 kg au bureau
+    o['delivery'] = 'home';
+    expect(st.needsSplit(o), isTrue);
+    st.saveSplit(o, st.proposeParcels(o, 25)); // 1 colis validé à la main : gardé, pas redécoupé à l'envoi
+    expect(l(o['parcels']).length, 1);
+    expect(st.needsSplit(o), isFalse);
+    st.setDelivery(o, 'desk'); // le poids max change : découpage remis à zéro
+    expect(o['parcels'], isNull);
+    expect(st.needsSplit(o), isFalse);
     st.setProductWeight(st.pby[1]!, 2.5);
     expect(st.pby[1]!['weight'], 2500);
     expect(kgTxt(2.5), '2.5');

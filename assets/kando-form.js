@@ -112,7 +112,7 @@ A.kfSave = async el=>{
   c.name=d.name.trim(); c.phone=fmtPhone(d.phone); c.phone2 = d.phone2? fmtPhone(d.phone2) : '';
   const sent = SHIP_ST.includes(o.status);
   Object.assign(o, {address:d.address, wilaya:+d.wilaya, commune:d.commune, note:d.note, exchange:d.exchange, returnedProduct:d.returnedProduct, discount:+d.discount||0, discountType:d.discountType, platform:d.platform||''});
-  if(!sent){ o.delivery=d.delivery; if(o.carrier!==d.carrier){ o.carrier=d.carrier; o.parcels=null; } }
+  if(!sent){ if(o.delivery!==d.delivery){ o.delivery=d.delivery; o.parcels=null; } if(o.carrier!==d.carrier){ o.carrier=d.carrier; o.parcels=null; } }
   o.items = items.map(i=>{ const p=PBY[i.pid]; const was=o.initial.find(x=>x.pid===i.pid && x.v===i.v); return {pid:i.pid, v:i.v||null, q:Math.max(1,+i.q||1), price:+i.price||0, cost:kCost(p,i.v), up:!was || (+i.q>was.q)}; });
   if(!sent){ if(d.feeManual) o.feeFixed=+d.fee||0; else delete o.feeFixed; }
   if(d.weightManual && +d.weight>0) o.weightFixed=+d.weight; else delete o.weightFixed;

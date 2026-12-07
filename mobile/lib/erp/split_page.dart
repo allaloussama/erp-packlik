@@ -22,14 +22,14 @@ class SplitPage extends StatefulWidget {
 class _SplitPageState extends State<SplitPage> {
   ErpStore get st => widget.store;
   Doc get o => widget.order;
-  late double _max = n(st.carrierOf(o)['maxParcelKg']).toDouble();
+  late double _max = st.maxKgOf(o);
   late final _maxCtl = TextEditingController(text: kgTxt(_max));
   late List<Doc> _p = _start();
 
   List<Doc> _start() {
     final saved = l(o['parcels']).map(m).toList();
     // un découpage déjà enregistré se reprend tel quel ; sinon proposition automatique
-    if (saved.length > 1 && saved.every((p) => l(p['items']).isNotEmpty)) {
+    if (saved.isNotEmpty && saved.every((p) => l(p['items']).isNotEmpty)) {
       return [for (final p in saved) <String, dynamic>{'n': ni(p['n']), 'items': <Doc>[for (final i in l(p['items'])) <String, dynamic>{'pid': ni(m(i)['pid']), 'q': ni(m(i)['q'])}]}];
     }
     return st.proposeParcels(o, _max);
@@ -102,13 +102,13 @@ class _SplitPageState extends State<SplitPage> {
   @override
   Widget build(BuildContext context) {
     final c = st.carrierOf(o);
-    final maxKg = n(c['maxParcelKg']);
+    final maxKg = st.maxKgOf(o);
     final base = st.baseShip(o, c);
     final costOne = st.parcelShip(o, st.orderWeight(o));
     final w = [for (final p in _p) st.parcelWeight(_items(p))];
     final cost = [for (final x in w) st.parcelShip(o, x)];
     final total = cost.fold<int>(0, (t, x) => t + x);
-    final hasSplit = l(o['parcels']).length > 1;
+    final hasSplit = l(o['parcels']).isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: Text('Découper ${s(o['ref'])}', style: const TextStyle(fontWeight: FontWeight.w900))),
       body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 120), children: [
