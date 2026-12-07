@@ -704,7 +704,7 @@ function parcelAmounts(o){
 }
 function dhdFeeOf(o){ if(o.dhdFixed!=null) return o.dhdFixed; const c=carrierOf(o); return parcelsOf(o).reduce((s,p)=>s + baseShip(o,c) + (SETTINGS.modules.weight? extraKg(c,p.weight)*(c.extraPerKg||0) : 0), 0); }
 function canSplit(o){ return ['admin','gerant'].includes(S.role) && !o.tracking && !(o.parcels||[]).some(p=>p.tracking); } // découpage modifiable tant qu'aucun colis n'est créé chez la société
-function maxKgOf(o){ return o.delivery==='desk'? 25 : 16; } // poids max par colis : 16 kg à domicile, 25 kg au bureau
+function maxKgOf(o){ return o.delivery==='desk'? 30 : 16; } // poids max par colis : 16 kg à domicile, 30 kg au bureau (stop desk)
 function needsSplit(o){ return SETTINGS.modules.weight && !(o.parcels && o.parcels.length) && orderWeight(o) > maxKgOf(o); } // un découpage validé (même 1 colis) n'est plus redécoupé
 function proposeParcels(o, maxKg){
   const units=[]; expand(o.items).forEach(i=>{ for(let k=0;k<i.q;k++) units.push({pid:i.pid, w:unitWeightKg(i.pid)}); });

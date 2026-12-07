@@ -345,8 +345,8 @@ extension Rules on ErpStore {
 
   /// canSplit() du site : découpage modifiable tant qu'aucun colis n'est créé chez la société.
   bool canSplit(Doc o) => ['admin', 'gerant'].contains(role) && s(o['tracking']).isEmpty && !l(o['parcels']).any((p) => s(m(p)['tracking']).isNotEmpty);
-  /// Poids max par colis : 16 kg à domicile, 25 kg au bureau.
-  double maxKgOf(Doc o) => o['delivery'] == 'desk' ? 25 : 16;
+  /// Poids max par colis : 16 kg à domicile, 30 kg au bureau (stop desk).
+  double maxKgOf(Doc o) => o['delivery'] == 'desk' ? 30 : 16;
   bool needsSplit(Doc o) => modules['weight'] == true && l(o['parcels']).isEmpty && orderWeight(o) > maxKgOf(o); // un découpage validé (même 1 colis) n'est plus redécoupé
   int orderTotal(Doc o) => orderSub(o) - discountAmt(o) + feeOf(o);
   int returnLoss(Doc o) => dhdFeeOf(o) * 2 + ni(settings['adCostPerDelivered'] ?? 700);
