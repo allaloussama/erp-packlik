@@ -419,7 +419,7 @@ function dechargeParse(txt){
   // en-tête du PDF « #636762 2026-12-02 20 102 000 DA », ou ligne de l'historique « 636762 2026-12-02 12:10:43 116350 14350 Retenu à la source 102000 »
   const h=s.match(/#\s*(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+(\d+)\s+([\d ]+(?:[.,]\d+)?)\s*DA/i)
     || (m=>m && [m[0], m[1], m[2], '0', m[3]])(s.match(/\b(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}(?::\d{2})?\s+\d+\s+\d+\s+\D*?(\d+)\s/));
-  const re=/\b[A-Z]{3,}\d{8,}\b/g, hits=[...s.matchAll(re)], rows=[];
+  const re=/\b[A-Z]{3,}\d{8,}(?:-[A-Z]+)?\b/g, hits=[...s.matchAll(re)], rows=[]; // « …-EXCH » = colis d'échange, distinct du colis d'origine
   hits.forEach((m,i)=>{
     const seg=s.slice(m.index+m[0].length, i+1<hits.length? hits[i+1].index : undefined);
     // … Poids  Montant  (Tarif livraison, Sur-facturation, sms, Commission, Tarif poids, stockage)  Net

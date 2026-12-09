@@ -39,3 +39,9 @@ console.log('decharge: OK');
   const c=eval('('+grab('dhdPayCalc').replace('function dhdPayCalc','function')+')')({orderIds:[7,8], gap:0});
   assert.deepStrictEqual([c.brut, c.fee, c.supTotal, c.profit], [8300+5080, 530+600, 2500, (7770+4480)-2500]); }
 console.log('dhdPayCalc: OK');
+
+// colis d'échange « -EXCH » : ligne à part, inconnue de l'ERP (ne se confond pas avec le colis d'origine)
+{ const d=P(`ECVCPA26112810289023\tPK-1013\t8800\n/\t810\t0\t0\t0\t0\t0\t810\t7990\nECVCPA26112810289023-EXCH\t\t1100\n/\t620\t0\t0\t0\t0\t0\t620\t480`), m=M(d);
+  assert.deepStrictEqual(d.rows.map(r=>[r.track,r.net]), [['ECVCPA26112810289023',7990],['ECVCPA26112810289023-EXCH',480]]);
+  assert.deepStrictEqual([m.net, m.unknownNet], [7990, 480]); }
+console.log('EXCH: OK');
