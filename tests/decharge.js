@@ -20,4 +20,15 @@ assert.deepStrictEqual(d.rows[3], {track:'ECVCPA26112910321132', montant:8360, n
 assert.deepStrictEqual(m.found.map(f=>f.o.ref), ['PK-1013','PK-1068']); // les deux colis d'une commande découpée → une commande
 assert.strictEqual(m.net, 7890+7650+7350);
 assert.deepStrictEqual([m.unknown.map(r=>r.track), m.unknownNet], [['ECVCPA26112110123258'], 1500]);
+
+// détail (+) de l'historique EcoTrack, avec la ligne du paiement au-dessus
+const hist=`636762	2026-12-02 12:10:43	116350	14350	Retenu à la source	102000	Décharge
+Tracking	Réference	Net recouvert
+ECVCPA26112810289023	PK-1013	X Y	Oued Rhiou	Relizane	Emballage	10.00	2026-11-30 09:41:22	2026-11-30 11:16:13	8800
+/	810	100	0	0	0	0	910	7890	Livraison	À domicile
+ECVCPA26112910321129	PK-1068-1	Z	SBA	Sidi Bel Abbès	Emballage	14.00	2026-12-01 10:00:00	2026-12-02 09:00:00	8760
+/	810	300	0	0	0	0	1110	7650	Livraison	À domicile`;
+const h=P(hist);
+assert.deepStrictEqual([h.ext,h.day,h.net], ['636762','2026-12-02',102000]);
+assert.deepStrictEqual(h.rows.map(r=>[r.montant,r.net]), [[8800,7890],[8760,7650]]);
 console.log('decharge: OK');

@@ -415,12 +415,15 @@ CH.dhdNet = el=>{ const p=DHD_PAYMENTS.find(x=>x.id===el.dataset.id); if(!p) ret
    Chaque colis reconnu par son n° de suivi rejoint le versement de sa transaction, avec son « Net » réel. */
 function dechargeParse(txt){
   const s=String(txt||'').replace(/ /g,' ');
-  const h=s.match(/#\s*(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+(\d+)\s+([\d ]+(?:[.,]\d+)?)\s*DA/i);
+  // en-tête du PDF « #636762 2026-12-02 20 102 000 DA », ou ligne de l'historique « 636762 2026-12-02 12:10:43 116350 14350 Retenu à la source 102000 »
+  const h=s.match(/#\s*(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+(\d+)\s+([\d ]+(?:[.,]\d+)?)\s*DA/i)
+    || (m=>m && [m[0], m[1], m[2], '0', m[3]])(s.match(/\b(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}(?::\d{2})?\s+\d+\s+\d+\s+\D*?(\d+)\s/));
   const re=/\b[A-Z]{3,}\d{8,}\b/g, hits=[...s.matchAll(re)], rows=[];
   hits.forEach((m,i)=>{
     const seg=s.slice(m.index+m[0].length, i+1<hits.length? hits[i+1].index : undefined);
     // … Poids  Montant  (Tarif livraison, Sur-facturation, sms, Commission, Tarif poids, stockage)  Net
-    const r=seg.match(/\d+\.\d{2}\s+(\d+)\s+((?:\d+\.\d{2}\s+){6})(\d+)\b/);
+    // détail (+) de l'historique : … Montant  /  (livraison, poids, extra, SMS, stockage, commission, total frais)  Net recouvert
+    const r=seg.match(/\d+\.\d{2}\s+(\d+)\s+((?:\d+\.\d{2}\s+){6})(\d+)\b/) || seg.match(/(\d+)\s+\/\s+((?:\d+(?:\.\d+)?\s+){7})(\d+)\b/);
     if(!rows.some(x=>x.track===m[0])) rows.push({track:m[0], montant:r? +r[1] : null, net:r? +r[3] : null});
   });
   return {ext:h? h[1] : '', day:h? h[2] : '', count:h? +h[3] : 0, net:h? +h[4].replace(/ /g,'').replace(',','.') : null, rows};
@@ -433,7 +436,7 @@ function dechargeMatch(d){
   return {found, unknown, net:sum(found.flatMap(f=>f.rows)), unknownNet:sum(unknown)};
 }
 A.dechargeOpen = ()=>{
-  openModal(modalTpl(t('Importer une décharge'), `<p class="small muted">${t('Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.')}</p>
+  openModal(modalTpl(t('Importer une décharge'), `<p class="small muted">${t('Copiez la décharge (PDF : Ctrl+A puis Ctrl+C) ou, dans l’historique des paiements, la ligne du paiement et son détail (+), puis collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.')}</p>
     <textarea class="input" id="dchTxt" rows="7" dir="ltr" data-in="dchParse" aria-label="${t('Texte de la décharge')}" style="width:100%;font-size:12px"></textarea>
     <div id="dchPrev" class="small" style="margin:10px 0"></div>
     <div class="grid3"><div class="field"><label for="dchExt">${t('N° transaction')}</label><input class="input" id="dchExt" dir="ltr"></div>
@@ -467,12 +470,12 @@ A.dechargeSave = ()=>{
   closeModal(); toast(p.id+' · '+ext+' : '+os.length+' '+t('commande(s) reconnue(s)')+(m.unknown.length? ' · '+m.unknown.length+' '+t('inconnu(s)') : ''), m.unknown.length?'bad':'ok'); render();
 };
 Object.assign(AR, {'Importer une décharge':'استيراد كشف الدفع', 'Texte de la décharge':'نص كشف الدفع',
-  'Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'افتح كشف الدفع (PDF) من شركة التوصيل، حدّد الكل (Ctrl+A)، انسخ (Ctrl+C) والصق هنا. يُعرف كل طرد برقم تتبّعه، ويُحسب الربح من «الصافي» الحقيقي لكل طرد.',
+  'Copiez la décharge (PDF : Ctrl+A puis Ctrl+C) ou, dans l’historique des paiements, la ligne du paiement et son détail (+), puis collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'انسخ كشف الدفع (PDF: Ctrl+A ثم Ctrl+C) أو، من سجل الدفعات، سطر الدفعة وتفاصيلها (+)، ثم الصق هنا. يُعرف كل طرد برقم تتبّعه، ويُحسب الربح من «الصافي» الحقيقي لكل طرد.',
   'Aucun numéro de suivi trouvé dans le texte collé.':'لم يُعثر على أي رقم تتبّع في النص الملصق.', 'commande(s) reconnue(s)':'طلب/طلبات معروفة',
   'colis inconnu(s) dans l\'ERP, non comptés':'طرد/طرود غير موجودة في الـ ERP، لم تُحسب', 'Net par colis illisible : vérifiez le Net reçu.':'تعذّرت قراءة الصافي لكل طرد: تحقّق من الصافي المستلم.',
   'Aucune commande reconnue':'لا يوجد أي طلب معروف', 'N° transaction et Net reçu obligatoires':'رقم المعاملة والصافي المستلم إلزاميان', 'inconnu(s)':'غير معروف'});
 Object.assign(EN, {'Importer une décharge':'Import a payment statement', 'Texte de la décharge':'Statement text',
-  'Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'Open the carrier\'s payment statement (PDF), select all (Ctrl+A), copy (Ctrl+C) and paste here. Each parcel is matched by its tracking number; profit uses each parcel\'s real Net.',
+  'Copiez la décharge (PDF : Ctrl+A puis Ctrl+C) ou, dans l’historique des paiements, la ligne du paiement et son détail (+), puis collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'Copy the payment statement (PDF: Ctrl+A then Ctrl+C) or, in the payments history, the payment row and its detail (+), then paste here. Each parcel is matched by its tracking number; profit uses each parcel\'s real Net.',
   'Aucun numéro de suivi trouvé dans le texte collé.':'No tracking number found in the pasted text.', 'commande(s) reconnue(s)':'order(s) matched',
   'colis inconnu(s) dans l\'ERP, non comptés':'parcel(s) not in the ERP, not counted', 'Net par colis illisible : vérifiez le Net reçu.':'Per-parcel Net unreadable: check the Net received.',
   'Aucune commande reconnue':'No order matched', 'N° transaction et Net reçu obligatoires':'Transaction no. and Net received are required', 'inconnu(s)':'unknown'});
