@@ -387,15 +387,16 @@ function dhdPayCalc(p){
   const brut=os.reduce((s,o)=>s+orderTotal(o),0), estFee=os.reduce((s,o)=>s+dhdFeeOf(o),0);
   const sup={}; os.forEach(o=>o.items.forEach(i=>{ const k=supOf(i.pid); sup[k]=(sup[k]||0)+(i.cost||0)*i.q; }));
   const supTotal=Object.values(sup).reduce((a,b)=>a+b,0);
-  // bénéfice = prix de vente des produits (remise déduite) − prix d'achat ; livraison, pub et commissions à part
-  return {os, brut, fee:estFee+(p.gap||0), estNet:brut-estFee, sup, supTotal, profit:os.reduce((s,o)=>s+finOf(o).products,0)-supTotal};
+  // bénéfice = net reçu (montant − frais de la société, réels si « Net recouvert » saisi) − prix d'achat ; pub et commissions à part
+  const fee=estFee+(p.gap||0);
+  return {os, brut, fee, estNet:brut-estFee, sup, supTotal, profit:brut-fee-supTotal};
 }
 function dhdPayHtml(){
   const L=DHD_PAYMENTS.slice().sort((a,b)=>b.at-a.at).map(p=>[p,dhdPayCalc(p)]);
   const tot=L.reduce((a,[,c])=>({brut:a.brut+c.brut, fee:a.fee+c.fee, sup:a.sup+c.supTotal, profit:a.profit+c.profit}), {brut:0,fee:0,sup:0,profit:0});
   const supCell=c=>`<b>${dzd(c.supTotal)}</b>${SUPPLIERS.length>1? Object.entries(c.sup).map(([k,v])=>`<div class="xs muted">${esc(supName(+k))} : ${dzd(v)}</div>`).join('') : ''}`;
   const gapCell=p=>!p.gap? `<span class="badge green">${t('OK')}</span>` : p.gap<0? `<span class="badge green">+${dzd(-p.gap)}</span>` : `<span class="badge red">${dzd(p.gap)}</span>${p.justified?'<span class="badge green">'+t('Justifié')+'</span>':`<button class="btn sm" data-a="gapJustify" data-id="${p.id}">${t('Justifier')}</button>`}`;
-  return `<div class="card-b small muted" style="padding-bottom:0">${t('Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = prix de vente des produits − prix d\'achat (sans la livraison). Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.')}</div>
+  return `<div class="card-b small muted" style="padding-bottom:0">${t('Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = net reçu (montant − frais de livraison) − prix d\'achat. Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.')}</div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Versement')}</th><th>${t('Date')}</th><th>${t('Colis payés')}</th><th class="r">${t('Encaissé')}</th><th class="r">${t('Frais de livraison')}</th><th class="r">${t('Net reçu (décharge)')}</th><th class="r">${t('Part fournisseur')}</th><th class="r">${t('Bénéfice')}</th><th>${t('Écart')}</th></tr></thead><tbody>${L.map(([p,c])=>`<tr>
     <td><b>${p.id}</b><input class="input xs" style="width:110px;margin-top:4px" dir="ltr" placeholder="${t('N° transaction')}" value="${esc(p.ext||'')}" data-ch="dhdExt" data-id="${p.id}" aria-label="${t('N° de transaction de la société de livraison')}"></td>
     <td class="small">${fDate(p.at)}</td><td class="small">${c.os.length} · <span class="xs muted">${c.os.map(o=>o.ref).join(', ')}</span></td>
@@ -494,4 +495,4 @@ A.kCancelShip = el=>{ const o=ORDERS.find(x=>x.id===+el.dataset.id); if(!kCanShi
   openModal(modalTpl(t('Annuler l\'envoi')+' · '+esc(o.ref), `<ul class="small" style="margin:0;padding-inline-start:18px;line-height:1.8"><li>${api_? t('Le colis est supprimé chez')+' <b>'+esc(kCarrierName(carrierOf(o)))+'</b>' : t('Le numéro de suivi est retiré de la commande')}</li><li>${t('La commande revient dans « Commandes à confirmer » avec le statut « En attente »')}</li><li>${t('Le stock est réintégré')}</li></ul>`,
     `<button class="btn" data-a="closeModal">${t('Garder l\'envoi')}</button><button class="btn red" data-a="kCancelShipGo" data-id="${o.id}">${ic('undo','sm')} ${t('Annuler l\'envoi')}</button>`)); };
 Object.assign(AR, {'Encaissé':'المقبوض', 'Frais de livraison':'رسوم التوصيل', 'Net reçu (décharge)':'الصافي المستلم (الوصل)', 'Part fournisseur':'نصيب المورد', 'Bénéfice':'الربح', 'N° transaction':'رقم المعاملة', 'N° de transaction de la société de livraison':'رقم معاملة شركة التوصيل', 'Aucun versement':'لا توجد دفعات',
-  'Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = prix de vente des produits − prix d\'achat (sans la livraison). Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.':'نصيب المورد = سعر شراء المنتجات المسلَّمة (يذهب إلى احتياطي المورد). الربح = سعر بيع المنتجات − سعر الشراء (بدون التوصيل). أدخل «الصافي المستلم» من وصل الدفع لتعويض الرسوم التقديرية بالرسوم الحقيقية.'});
+  'Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = net reçu (montant − frais de livraison) − prix d\'achat. Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.':'نصيب المورد = سعر شراء المنتجات المسلَّمة (يذهب إلى احتياطي المورد). الربح = الصافي المستلم (المبلغ − رسوم التوصيل) − سعر الشراء. أدخل «الصافي المستلم» من وصل الدفع لتعويض الرسوم التقديرية بالرسوم الحقيقية.'});
