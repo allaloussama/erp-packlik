@@ -459,16 +459,29 @@ A.dechargeSave = ()=>{
   if(!m.found.length){ toast(t('Aucune commande reconnue'),'bad'); return; }
   if(!ext || net===null){ toast(t('N° transaction et Net reçu obligatoires'),'bad'); return; }
   const at=Date.parse(val('dchDay')+'T12:00:00') || Date.now(), os=m.found.map(f=>f.o), ids=new Set(os.map(o=>o.id));
-  m.found.forEach(f=>{ if(f.rows.every(r=>r.net!==null && r.montant!==null)) f.o.dhdReal={montant:f.rows.reduce((a,r)=>a+r.montant,0), net:f.rows.reduce((a,r)=>a+r.net,0), ext}; });
-  let p=DHD_PAYMENTS.find(x=>x.ext===ext);
+  // même n° de transaction : on ne reprend le versement que s'il ne contient que des commandes de cette décharge (sinon n° saisi par erreur)
+  let p=DHD_PAYMENTS.find(x=>x.ext===ext && x.orderIds.every(id=>ids.has(id)));
+  DHD_PAYMENTS.forEach(x=>{ if(x!==p && x.ext===ext){ x.ext=''; log('N° de transaction retiré', x.id, ext); } });
   if(!p){ p={id:'VDHD-'+(Math.max(2259, ...DHD_PAYMENTS.map(x=>+String(x.id).split('-')[1]||0))+1), orderIds:[], gap:0, ext}; DHD_PAYMENTS.push(p); }
-  // un colis n'appartient qu'à un versement : on le retire de celui créé par la synchronisation (regroupement approximatif par jour)
-  DHD_PAYMENTS.forEach(x=>{ if(x!==p) x.orderIds=x.orderIds.filter(id=>!ids.has(id)); });
+  const touched=new Set([p]);
+  m.found.forEach(({o, rows})=>{
+    // montant / net réels par colis ; une commande dont les colis sont payés par plusieurs décharges les cumule
+    const prev=o.dhdReal||{}, all={...(prev.rows||{})};
+    rows.forEach(r=>{ if(r.net!==null && r.montant!==null) all[r.track]=[r.montant, r.net, ext]; });
+    const home=prev.ext && prev.ext!==ext && DHD_PAYMENTS.find(x=>x.id===o.dhdPaymentId && x.ext===prev.ext);
+    const v=Object.values(all); if(v.length) o.dhdReal={montant:v.reduce((a,x)=>a+x[0],0), net:v.reduce((a,x)=>a+x[1],0), ext:home? prev.ext : ext, rows:all};
+    if(home){ touched.add(home); return; } // déjà dans le versement de sa première décharge : elle y reste
+    DHD_PAYMENTS.forEach(x=>{ if(x!==p) x.orderIds=x.orderIds.filter(id=>id!==o.id); });
+    if(!p.orderIds.includes(o.id)) p.orderIds.push(o.id); o.dhdPaymentId=p.id;
+    if(!['delivered','paid','closed'].includes(o.status)) setStatus(o,'delivered','Décharge '+ext); // statut resté en retard sur la société
+    if(o.status==='delivered') setStatus(o,'paid','Décharge '+ext+' ('+p.id+')');
+    o.times.paid=at;
+  });
   for(let i=DHD_PAYMENTS.length-1; i>=0; i--) if(DHD_PAYMENTS[i]!==p && !DHD_PAYMENTS[i].orderIds.length) DHD_PAYMENTS.splice(i,1);
-  os.forEach(o=>{ if(!p.orderIds.includes(o.id)) p.orderIds.push(o.id); o.dhdPaymentId=p.id; if(o.status!=='paid') setStatus(o,'paid','Décharge '+ext+' ('+p.id+')'); o.times.paid=at; });
-  Object.assign(p, {at, realNet:net, justified:true, gapNote:'Frais réels de la décharge '+ext});
-  p.gap = dhdPayCalc({...p, gap:0}).estNet - net;
-  log('Décharge importée', p.id, ext+' · '+os.length+' colis · '+dzd(net));
+  Object.assign(p, {at, justified:true, gapNote:'Frais réels de la décharge '+ext});
+  // net du versement = net réel de ses colis lus sur la décharge (sinon le Net saisi)
+  touched.forEach(x=>{ const est=dhdPayCalc({...x, gap:0}).estNet, r=x===p && m.net===null? net : est; x.realNet=r; x.gap=est-r; });
+  log('Décharge importée', p.id, ext+' · '+os.length+' commandes · '+dzd(p.realNet));
   closeModal(); toast(p.id+' · '+ext+' : '+os.length+' '+t('commande(s) reconnue(s)')+(m.unknown.length? ' · '+m.unknown.length+' '+t('inconnu(s)') : ''), m.unknown.length?'bad':'ok'); render();
 };
 Object.assign(AR, {'Importer une décharge':'استيراد كشف الدفع', 'Texte de la décharge':'نص كشف الدفع',

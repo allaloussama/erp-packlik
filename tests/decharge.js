@@ -45,3 +45,25 @@ console.log('dhdPayCalc: OK');
   assert.deepStrictEqual(d.rows.map(r=>[r.track,r.net]), [['ECVCPA26112810289023',7990],['ECVCPA26112810289023-EXCH',480]]);
   assert.deepStrictEqual([m.net, m.unknownNet], [7990, 480]); }
 console.log('EXCH: OK');
+
+// enregistrement : commande découpée sur deux décharges, n° de transaction saisi par erreur sur un autre versement
+{ const DHD_PAYMENTS=[{id:'VDHD-2260', ext:'644302', orderIds:[3], gap:0}, {id:'VDHD-2261', orderIds:[1,2], gap:0}];
+  const ORDERS=[{id:1, ref:'PK-1', status:'paid', tracking:'ECVA11111111', parcels:[{tracking:'ECVA11111111'},{tracking:'ECVA22222222'}], items:[{pid:1,q:1,cost:1000}], times:{}},
+                {id:2, ref:'PK-2', status:'transit', tracking:'ECVA33333333', items:[{pid:1,q:1,cost:500}], times:{}},
+                {id:3, ref:'PK-3', status:'paid', tracking:'PKL-1', items:[], times:{}}];
+  const orderTotal=()=>9999, dhdFeeOf=()=>999, supOf=()=>1, dzd=x=>x, t=x=>x, log=()=>{}, toast=()=>{}, closeModal=()=>{}, render=()=>{};
+  const setStatus=(o,st)=>{ o.status=st; }; let F={};
+  const val=id=>F[id]; const A={};
+  eval(grab('dechargeParse')+grab('dechargeMatch')+grab('dhdPayCalc')+';'+src.slice(src.indexOf('A.dechargeSave = '), src.indexOf('\n};\n', src.indexOf('A.dechargeSave = '))+3));
+  const row=(tr,m,n)=>`${tr}\t\t${m}\n/\t0\t0\t0\t0\t0\t0\t${m-n}\t${n}\n`;
+  F={dchTxt:'636762\t2026-12-02 12:00:00\t0\t0\tRetenu\t5000\n'+row('ECVA11111111',3000,2500)+row('ECVA99999999',3000,2500), dchExt:'636762', dchDay:'2026-12-02', dchNet:'2500'};
+  A.dechargeSave();
+  F={dchTxt:'644302\t2026-12-06 12:00:00\t0\t0\tRetenu\t9000\n'+row('ECVA22222222',2000,1800)+row('ECVA33333333',6000,5200), dchExt:'644302', dchDay:'2026-12-06', dchNet:'7000'};
+  A.dechargeSave();
+  const P=id=>DHD_PAYMENTS.find(x=>x.ext===id);
+  assert.strictEqual(DHD_PAYMENTS.find(x=>x.id==='VDHD-2260').ext, '', 'n° erroné retiré');
+  assert.deepStrictEqual(ORDERS[0].dhdReal && [ORDERS[0].dhdReal.montant, ORDERS[0].dhdReal.net, ORDERS[0].dhdPaymentId], [5000, 4300, P('636762').id], 'PK-1 reste dans 636762 et cumule ses 2 colis');
+  assert.deepStrictEqual([P('636762').orderIds, P('636762').realNet, P('636762').gap], [[1], 4300, 0]);
+  assert.deepStrictEqual([P('644302').orderIds, P('644302').realNet, ORDERS[1].status], [[2], 5200, 'paid']);
+  assert.ok(!DHD_PAYMENTS.some(x=>x.id==='VDHD-2261'), 'versement vidé supprimé'); }
+console.log('dechargeSave: OK');
