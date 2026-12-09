@@ -137,6 +137,7 @@ function kTrackCell(o, c){
     case 'commune': return esc(cName(o.commune)||'—');
     case 'product': return kProduct(o);
     case 'total': return `<b class="num" style="color:var(--kraft-d)">${dzd(orderTotal(o))}</b>`;
+    case 'profit': return kProfit(o)||'—';
     case 'trackedBy': return ['admin','manager'].includes(S.role)? `<select class="kcell" data-ch="kRow" data-f="tracker" data-id="${o.id}" aria-label="${t('Suivi par')}"><option value="">—</option>${USERS.filter(u=>u.active && ['admin','gerant','manager','agent'].includes(u.role)).map(u=>`<option value="${u.id}" ${u.id===o.trackerId?'selected':''}>${esc(u.name)}</option>`).join('')}</select>` : esc(agentName(o.trackerId)||'—');
     case 'confirmedBy': return esc(agentName(o.agentId)||'—');
     case 'orderNo': return `<b class="num">${esc(o.ref)}</b>`;
