@@ -67,3 +67,16 @@ console.log('EXCH: OK');
   assert.deepStrictEqual([P('644302').orderIds, P('644302').realNet, ORDERS[1].status], [[2], 5200, 'paid']);
   assert.ok(!DHD_PAYMENTS.some(x=>x.id==='VDHD-2261'), 'versement vidé supprimé'); }
 console.log('dechargeSave: OK');
+
+// PDF : Net du dernier colis décalé au-dessus de sa ligne (positions réelles de la décharge 636762)
+{ eval(grab('pdfLines')+';globalThis.PL=pdfLines;');
+  const it=(s,x,y)=>({str:s, transform:[1,0,0,1,x,y]});
+  const nums=(y,a)=>a.map((v,i)=>it(v, 250+i*30, y));
+  const items=[it('#636762',40,700), it('2026-12-02',100,700), it('20',200,700), it('102 000 DA',300,700),
+    it('ECVCPA26113010338974',30,244), ...nums(244,['8.00','8380','430.00','0.00','0.00','0.00','0.00','0.00']), it('7950',546,244),
+    it('5850',546,227),
+    it('ECVCPA26113010347974',30,218), ...nums(218,['11.00','6810','810.00','0.00','0.00','0.00','150.00','0.00']),
+    ...nums(193,['116350','13200','0','0','0','1150','0']), it('102000',541,193)];
+  const d=P(PL(items));
+  assert.deepStrictEqual(d.rows.map(r=>r.net), [7950, 5850]); }
+console.log('pdfLines: OK');

@@ -438,6 +438,7 @@ function dechargeMatch(d){
 }
 A.dechargeOpen = ()=>{
   openModal(modalTpl(t('Importer une décharge'), `<p class="small muted">${t('Copiez la décharge (PDF : Ctrl+A puis Ctrl+C) ou, dans l’historique des paiements, la ligne du paiement et son détail (+), puis collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.')}</p>
+    <label class="btn primary" style="margin-bottom:8px">${ic('download','sm')} ${t('Choisir le PDF de la décharge')}<input type="file" accept="application/pdf,.pdf" data-ch="dchFile" hidden></label> <span class="small muted">${t('ou glissez le fichier ici, ou collez le texte :')}</span>
     <textarea class="input" id="dchTxt" rows="7" dir="ltr" data-in="dchParse" aria-label="${t('Texte de la décharge')}" style="width:100%;font-size:12px"></textarea>
     <div id="dchPrev" class="small" style="margin:10px 0"></div>
     <div class="grid3"><div class="field"><label for="dchExt">${t('N° transaction')}</label><input class="input" id="dchExt" dir="ltr"></div>
@@ -452,8 +453,38 @@ IN.dchParse = el=>{
   box.innerHTML = !d.rows.length? `<span class="down">${t('Aucun numéro de suivi trouvé dans le texte collé.')}</span>`
     : `<b class="up">${m.found.length} ${t('commande(s) reconnue(s)')}</b> (${m.found.map(f=>esc(f.o.ref)).join(', ')})`
       + (m.unknown.length? `<div class="down">${m.unknown.length} ${t('colis inconnu(s) dans l\'ERP, non comptés')}${m.unknownNet!==null? ' ('+dzd(m.unknownNet)+')' : ''} : <span dir="ltr">${m.unknown.map(r=>esc(r.track)).join(', ')}</span></div>` : '')
-      + (m.net===null && m.found.length? `<div class="down">${t('Net par colis illisible : vérifiez le Net reçu.')}</div>` : '');
+      + (m.net===null && m.found.length? `<div class="down">${t('Net par colis illisible : vérifiez le Net reçu.')}</div>` : '')
+      + (d.net!==null && d.rows.every(r=>r.net!==null)? (s=>`<div class="${s===d.net?'up':'down'}">${d.rows.length} ${t('colis lus')} : ${dzd(s)} ${s===d.net? '= '+t('Net de la décharge')+' ✓' : '≠ '+t('Net de la décharge')+' '+dzd(d.net)}</div>`)(d.rows.reduce((a,r)=>a+r.net,0)) : '');
 };
+/* PDF de la décharge lu dans le navigateur (pdf.js, servi par le site : la CSP n'autorise que 'self') */
+async function pdfText(buf){
+  const base=new URL('assets/vendor/', location.href).href, pdfjs=await import(base+'pdf-6.5.438.min.js');
+  pdfjs.GlobalWorkerOptions.workerSrc = base+'pdf-6.5.438.worker.min.js';
+  const doc=await pdfjs.getDocument({data:buf, isEvalSupported:false}).promise, out=[];
+  for(let n=1; n<=doc.numPages; n++) out.push(pdfLines((await (await doc.getPage(n)).getTextContent()).items));
+  return out.join('\n');
+}
+/* une ligne = les morceaux à la même hauteur, de gauche à droite ; un chiffre décalé (ex. le Net souligné du dernier colis)
+   rejoint la ligne de colis la plus proche, sinon la ligne des totaux serait lue comme son Net */
+function pdfLines(items){
+  const lines=[];
+  items.filter(x=>x.str && x.str.trim()).forEach(x=>{ const y=x.transform[5]; let l=lines.find(l=>Math.abs(l.y-y)<2.5); if(!l) lines.push(l={y, it:[]}); l.it.push([x.transform[4], x.str.trim()]); });
+  const tl=lines.filter(l=>l.it.some(x=>/^[A-Z]{3,}\d{8,}/.test(x[1])));
+  lines.forEach(l=>{ if(tl.includes(l) || !l.it.every(x=>/^[\d.,-]+$/.test(x[1]))) return;
+    const near=tl.reduce((b,c)=>!b || Math.abs(c.y-l.y)<Math.abs(b.y-l.y)? c : b, null);
+    if(near && Math.abs(near.y-l.y)<=12){ near.it.push(...l.it); l.it=[]; } });
+  return lines.filter(l=>l.it.length).sort((a,b)=>b.y-a.y).map(l=>l.it.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join(' ')).join('\n');
+}
+async function dechargeFile(f){
+  const ta=document.getElementById('dchTxt'), box=document.getElementById('dchPrev'); if(!f || !ta) return;
+  if(!/\.pdf$/i.test(f.name) && f.type!=='application/pdf'){ toast(t('Choisissez un fichier PDF'),'bad'); return; }
+  box.innerHTML=`<span class="muted">${t('Lecture du PDF…')}</span>`;
+  try{ ta.value=await pdfText(await f.arrayBuffer()); IN.dchParse(ta); }
+  catch(e){ box.innerHTML=`<span class="down">${t('PDF illisible')} : ${esc(e.message||String(e))}</span>`; }
+}
+CH.dchFile = el=>dechargeFile(el.files && el.files[0]);
+document.addEventListener('dragover', e=>{ if(e.target.closest && e.target.closest('#dchTxt, .modal') && document.getElementById('dchTxt')) e.preventDefault(); });
+document.addEventListener('drop', e=>{ if(!(e.target.closest && e.target.closest('.modal')) || !document.getElementById('dchTxt')) return; const f=e.dataTransfer && e.dataTransfer.files[0]; if(f){ e.preventDefault(); dechargeFile(f); } });
 A.dechargeSave = ()=>{
   const m=dechargeMatch(dechargeParse(val('dchTxt'))), ext=val('dchExt').trim(), net=val('dchNet')===''? null : Math.max(0,+val('dchNet')||0);
   if(!m.found.length){ toast(t('Aucune commande reconnue'),'bad'); return; }
@@ -494,6 +525,10 @@ Object.assign(EN, {'Importer une décharge':'Import a payment statement', 'Texte
   'Aucun numéro de suivi trouvé dans le texte collé.':'No tracking number found in the pasted text.', 'commande(s) reconnue(s)':'order(s) matched',
   'colis inconnu(s) dans l\'ERP, non comptés':'parcel(s) not in the ERP, not counted', 'Net par colis illisible : vérifiez le Net reçu.':'Per-parcel Net unreadable: check the Net received.',
   'Aucune commande reconnue':'No order matched', 'N° transaction et Net reçu obligatoires':'Transaction no. and Net received are required', 'inconnu(s)':'unknown'});
+Object.assign(AR, {'Choisir le PDF de la décharge':'اختر ملف PDF لكشف الدفع', 'ou glissez le fichier ici, ou collez le texte :':'أو اسحب الملف إلى هنا، أو الصق النص:', 'colis lus':'طرد/طرود مقروءة',
+  'Net de la décharge':'صافي الكشف', 'Choisissez un fichier PDF':'اختر ملف PDF', 'Lecture du PDF…':'جارٍ قراءة ملف PDF…', 'PDF illisible':'تعذّرت قراءة ملف PDF'});
+Object.assign(EN, {'Choisir le PDF de la décharge':'Choose the statement PDF', 'ou glissez le fichier ici, ou collez le texte :':'or drop the file here, or paste the text:', 'colis lus':'parcel(s) read',
+  'Net de la décharge':'statement Net', 'Choisissez un fichier PDF':'Choose a PDF file', 'Lecture du PDF…':'Reading the PDF…', 'PDF illisible':'Unreadable PDF'});
 
 /* ============================================================
    MENU DE L'ADMIN RÉORGANISABLE : glisser-déposer (ou flèches) des rubriques et des groupes.
