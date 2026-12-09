@@ -353,7 +353,7 @@ t = function(s){ const r=_tDhd(s); return S.lang==='fr' && typeof r==='string' &
 
 journalEntries = function(){
   const E=[], day={};
-  ORDERS.filter(o=>o.times && o.times.paid).forEach(o=>{ const c=carrierOf(o), k=dayStart(o.times.paid)+'|'+(c.id||'own'); const g=day[k]||(day[k]={at:o.times.paid, c, n:0, brut:0, fee:0, refs:[]}); g.n++; g.brut+=orderTotal(o); g.fee+=c.internal? 0 : dhdFeeOf(o); g.refs.push(o.ref); });
+  ORDERS.filter(o=>o.times && o.times.paid).forEach(o=>{ const c=carrierOf(o), k=dayStart(o.times.paid)+'|'+(c.id||'own'); const g=day[k]||(day[k]={at:o.times.paid, c, n:0, brut:0, fee:0, refs:[]}); const r=o.dhdReal; g.n++; g.brut+=r? r.montant : orderTotal(o); g.fee+=r? r.montant-r.net : c.internal? 0 : dhdFeeOf(o); g.refs.push(o.ref); });
   Object.values(day).forEach(g=>{ const who=kCarrierName(g.c); E.push({at:g.at, cat:'Ventes', label:'Encaissement '+who+' — '+g.n+' colis ('+g.refs.slice(0,6).join(', ')+(g.refs.length>6?'…':'')+')', in:g.brut, out:0, auto:1}); if(g.fee) E.push({at:g.at, cat:'Frais de livraison', label:'Frais retenus par '+who+' — '+g.n+' colis', in:0, out:g.fee, auto:1}); });
   ORDERS.filter(o=>o.status==='returned').forEach(o=>E.push({at:o.times.returned||o.created, cat:'Retours', label:'Retour '+o.ref+' — frais aller-retour', in:0, out:dhdFeeOf(o)*2, auto:1}));
   COURIERS.forEach(cu=>{ const n=ORDERS.filter(o=>o.courierId===cu.id && DELIVERED_ST.includes(o.status) && o.times.delivered && o.times.delivered>dayStart(Date.now())-30*DAY).length; if(n && cu.perDelivery) E.push({at:Date.now(), cat:'Livreurs', label:'Rémunération '+cu.name+' — '+n+' livraisons (30 j)', in:0, out:n*cu.perDelivery, auto:1}); });
@@ -384,7 +384,8 @@ ERP_VIEWS.admin.compta = ()=>viewAccounting();
    « Net reçu » saisi depuis la décharge (ex. EcoTrack) → l'écart corrige les frais estimés, donc le bénéfice. */
 function dhdPayCalc(p){
   const os=p.orderIds.map(id=>ORDERS.find(o=>o.id===id)).filter(Boolean);
-  const brut=os.reduce((s,o)=>s+orderTotal(o),0), estFee=os.reduce((s,o)=>s+dhdFeeOf(o),0);
+  // o.dhdReal = { montant, net } lus sur la décharge : remplacent le total de l'ERP et les frais estimés
+  const brut=os.reduce((s,o)=>s+(o.dhdReal? o.dhdReal.montant : orderTotal(o)),0), estFee=os.reduce((s,o)=>s+(o.dhdReal? o.dhdReal.montant-o.dhdReal.net : dhdFeeOf(o)),0);
   const sup={}; os.forEach(o=>o.items.forEach(i=>{ const k=supOf(i.pid); sup[k]=(sup[k]||0)+(i.cost||0)*i.q; }));
   const supTotal=Object.values(sup).reduce((a,b)=>a+b,0);
   // bénéfice = net reçu (montant − frais de la société, réels si « Net recouvert » saisi) − prix d'achat ; pub et commissions à part
@@ -458,6 +459,7 @@ A.dechargeSave = ()=>{
   if(!m.found.length){ toast(t('Aucune commande reconnue'),'bad'); return; }
   if(!ext || net===null){ toast(t('N° transaction et Net reçu obligatoires'),'bad'); return; }
   const at=Date.parse(val('dchDay')+'T12:00:00') || Date.now(), os=m.found.map(f=>f.o), ids=new Set(os.map(o=>o.id));
+  m.found.forEach(f=>{ if(f.rows.every(r=>r.net!==null && r.montant!==null)) f.o.dhdReal={montant:f.rows.reduce((a,r)=>a+r.montant,0), net:f.rows.reduce((a,r)=>a+r.net,0), ext}; });
   let p=DHD_PAYMENTS.find(x=>x.ext===ext);
   if(!p){ p={id:'VDHD-'+(Math.max(2259, ...DHD_PAYMENTS.map(x=>+String(x.id).split('-')[1]||0))+1), orderIds:[], gap:0, ext}; DHD_PAYMENTS.push(p); }
   // un colis n'appartient qu'à un versement : on le retire de celui créé par la synchronisation (regroupement approximatif par jour)

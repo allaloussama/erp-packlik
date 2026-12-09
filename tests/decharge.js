@@ -32,3 +32,10 @@ const h=P(hist);
 assert.deepStrictEqual([h.ext,h.day,h.net], ['636762','2026-12-02',102000]);
 assert.deepStrictEqual(h.rows.map(r=>[r.montant,r.net]), [[8800,7890],[8760,7650]]);
 console.log('decharge: OK');
+
+// versement : montant et net réels de la décharge (o.dhdReal) priment sur le total ERP et les frais estimés
+{ const ORDERS=[{id:7, items:[{pid:1,q:2,cost:1000}], dhdReal:{montant:8300, net:7770}}, {id:8, items:[{pid:1,q:1,cost:500}]}];
+  const orderTotal=()=>5080, dhdFeeOf=()=>600, supOf=()=>1;
+  const c=eval('('+grab('dhdPayCalc').replace('function dhdPayCalc','function')+')')({orderIds:[7,8], gap:0});
+  assert.deepStrictEqual([c.brut, c.fee, c.supTotal, c.profit], [8300+5080, 530+600, 2500, (7770+4480)-2500]); }
+console.log('dhdPayCalc: OK');
