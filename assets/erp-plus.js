@@ -396,7 +396,7 @@ function dhdPayHtml(){
   const tot=L.reduce((a,[,c])=>({brut:a.brut+c.brut, fee:a.fee+c.fee, sup:a.sup+c.supTotal, profit:a.profit+c.profit}), {brut:0,fee:0,sup:0,profit:0});
   const supCell=c=>`<b>${dzd(c.supTotal)}</b>${SUPPLIERS.length>1? Object.entries(c.sup).map(([k,v])=>`<div class="xs muted">${esc(supName(+k))} : ${dzd(v)}</div>`).join('') : ''}`;
   const gapCell=p=>!p.gap? `<span class="badge green">${t('OK')}</span>` : p.gap<0? `<span class="badge green">+${dzd(-p.gap)}</span>` : `<span class="badge red">${dzd(p.gap)}</span>${p.justified?'<span class="badge green">'+t('Justifié')+'</span>':`<button class="btn sm" data-a="gapJustify" data-id="${p.id}">${t('Justifier')}</button>`}`;
-  return `<div class="card-b small muted" style="padding-bottom:0">${t('Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = net reçu (montant − frais de livraison) − prix d\'achat. Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.')}</div>
+  return `<div class="card-b" style="padding-bottom:0"><button class="btn primary" data-a="dechargeOpen">${ic('download','sm')} ${t('Importer une décharge')}</button></div><div class="card-b small muted" style="padding-bottom:0">${t('Part fournisseur = prix d\'achat des produits livrés (va dans la Réserve fournisseur). Bénéfice = net reçu (montant − frais de livraison) − prix d\'achat. Saisissez le « Net recouvert » de la décharge pour remplacer les frais estimés par les vrais.')}</div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Versement')}</th><th>${t('Date')}</th><th>${t('Colis payés')}</th><th class="r">${t('Encaissé')}</th><th class="r">${t('Frais de livraison')}</th><th class="r">${t('Net reçu (décharge)')}</th><th class="r">${t('Part fournisseur')}</th><th class="r">${t('Bénéfice')}</th><th>${t('Écart')}</th></tr></thead><tbody>${L.map(([p,c])=>`<tr>
     <td><b>${p.id}</b><input class="input xs" style="width:110px;margin-top:4px" dir="ltr" placeholder="${t('N° transaction')}" value="${esc(p.ext||'')}" data-ch="dhdExt" data-id="${p.id}" aria-label="${t('N° de transaction de la société de livraison')}"></td>
     <td class="small">${fDate(p.at)}</td><td class="small">${c.os.length} · <span class="xs muted">${c.os.map(o=>o.ref).join(', ')}</span></td>
@@ -410,6 +410,72 @@ CH.dhdNet = el=>{ const p=DHD_PAYMENTS.find(x=>x.id===el.dataset.id); if(!p) ret
   p.realNet=v; p.gap = v===null? 0 : dhdPayCalc({...p, gap:0}).estNet - v; p.justified=false;
   p.gapNote = p.gap>0? 'Écart à justifier : '+nf(p.gap)+' DZD' : '';
   log('Net reçu du versement', p.id, v===null? '—' : dzd(v)); render(); };
+
+/* Décharge de la société de livraison (EcoTrack : Anderson…) collée telle quelle depuis le PDF.
+   Chaque colis reconnu par son n° de suivi rejoint le versement de sa transaction, avec son « Net » réel. */
+function dechargeParse(txt){
+  const s=String(txt||'').replace(/ /g,' ');
+  const h=s.match(/#\s*(\d{4,})\s+(\d{4}-\d{2}-\d{2})\s+(\d+)\s+([\d ]+(?:[.,]\d+)?)\s*DA/i);
+  const re=/\b[A-Z]{3,}\d{8,}\b/g, hits=[...s.matchAll(re)], rows=[];
+  hits.forEach((m,i)=>{
+    const seg=s.slice(m.index+m[0].length, i+1<hits.length? hits[i+1].index : undefined);
+    // … Poids  Montant  (Tarif livraison, Sur-facturation, sms, Commission, Tarif poids, stockage)  Net
+    const r=seg.match(/\d+\.\d{2}\s+(\d+)\s+((?:\d+\.\d{2}\s+){6})(\d+)\b/);
+    if(!rows.some(x=>x.track===m[0])) rows.push({track:m[0], montant:r? +r[1] : null, net:r? +r[3] : null});
+  });
+  return {ext:h? h[1] : '', day:h? h[2] : '', count:h? +h[3] : 0, net:h? +h[4].replace(/ /g,'').replace(',','.') : null, rows};
+}
+function dechargeMatch(d){
+  const by={}; ORDERS.forEach(o=>[o.tracking, ...(o.parcels||[]).map(x=>x.tracking)].filter(Boolean).forEach(k=>by[String(k).toUpperCase()]=o));
+  const found=[], unknown=[];
+  d.rows.forEach(r=>{ const o=by[r.track]; if(!o) unknown.push(r); else { const f=found.find(x=>x.o===o); if(f){ f.rows.push(r); } else found.push({o, rows:[r]}); } });
+  const sum=l=>l.some(r=>r.net===null)? null : l.reduce((a,r)=>a+r.net,0);
+  return {found, unknown, net:sum(found.flatMap(f=>f.rows)), unknownNet:sum(unknown)};
+}
+A.dechargeOpen = ()=>{
+  openModal(modalTpl(t('Importer une décharge'), `<p class="small muted">${t('Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.')}</p>
+    <textarea class="input" id="dchTxt" rows="7" dir="ltr" data-in="dchParse" aria-label="${t('Texte de la décharge')}" style="width:100%;font-size:12px"></textarea>
+    <div id="dchPrev" class="small" style="margin:10px 0"></div>
+    <div class="grid3"><div class="field"><label for="dchExt">${t('N° transaction')}</label><input class="input" id="dchExt" dir="ltr"></div>
+    <div class="field"><label for="dchDay">${t('Date')}</label><input class="input" id="dchDay" type="date"></div>
+    <div class="field"><label for="dchNet">${t('Net reçu (décharge)')}</label><input class="input num" id="dchNet" type="number" min="0"></div></div>`,
+    `<button class="btn" data-a="closeModal">${t('Annuler')}</button><button class="btn primary" data-a="dechargeSave">${t('Enregistrer')}</button>`, true));
+};
+IN.dchParse = el=>{
+  const d=dechargeParse(el.value), m=dechargeMatch(d), box=document.getElementById('dchPrev'); if(!box) return;
+  const set=(id,v)=>{ const x=document.getElementById(id); if(x && v!==null && v!=='') x.value=v; };
+  set('dchExt', d.ext); set('dchDay', d.day); set('dchNet', m.net!==null && m.found.length? m.net : d.net);
+  box.innerHTML = !d.rows.length? `<span class="down">${t('Aucun numéro de suivi trouvé dans le texte collé.')}</span>`
+    : `<b class="up">${m.found.length} ${t('commande(s) reconnue(s)')}</b> (${m.found.map(f=>esc(f.o.ref)).join(', ')})`
+      + (m.unknown.length? `<div class="down">${m.unknown.length} ${t('colis inconnu(s) dans l\'ERP, non comptés')}${m.unknownNet!==null? ' ('+dzd(m.unknownNet)+')' : ''} : <span dir="ltr">${m.unknown.map(r=>esc(r.track)).join(', ')}</span></div>` : '')
+      + (m.net===null && m.found.length? `<div class="down">${t('Net par colis illisible : vérifiez le Net reçu.')}</div>` : '');
+};
+A.dechargeSave = ()=>{
+  const m=dechargeMatch(dechargeParse(val('dchTxt'))), ext=val('dchExt').trim(), net=val('dchNet')===''? null : Math.max(0,+val('dchNet')||0);
+  if(!m.found.length){ toast(t('Aucune commande reconnue'),'bad'); return; }
+  if(!ext || net===null){ toast(t('N° transaction et Net reçu obligatoires'),'bad'); return; }
+  const at=Date.parse(val('dchDay')+'T12:00:00') || Date.now(), os=m.found.map(f=>f.o), ids=new Set(os.map(o=>o.id));
+  let p=DHD_PAYMENTS.find(x=>x.ext===ext);
+  if(!p){ p={id:'VDHD-'+(Math.max(2259, ...DHD_PAYMENTS.map(x=>+String(x.id).split('-')[1]||0))+1), orderIds:[], gap:0, ext}; DHD_PAYMENTS.push(p); }
+  // un colis n'appartient qu'à un versement : on le retire de celui créé par la synchronisation (regroupement approximatif par jour)
+  DHD_PAYMENTS.forEach(x=>{ if(x!==p) x.orderIds=x.orderIds.filter(id=>!ids.has(id)); });
+  for(let i=DHD_PAYMENTS.length-1; i>=0; i--) if(DHD_PAYMENTS[i]!==p && !DHD_PAYMENTS[i].orderIds.length) DHD_PAYMENTS.splice(i,1);
+  os.forEach(o=>{ if(!p.orderIds.includes(o.id)) p.orderIds.push(o.id); o.dhdPaymentId=p.id; if(o.status!=='paid') setStatus(o,'paid','Décharge '+ext+' ('+p.id+')'); o.times.paid=at; });
+  Object.assign(p, {at, realNet:net, justified:true, gapNote:'Frais réels de la décharge '+ext});
+  p.gap = dhdPayCalc({...p, gap:0}).estNet - net;
+  log('Décharge importée', p.id, ext+' · '+os.length+' colis · '+dzd(net));
+  closeModal(); toast(p.id+' · '+ext+' : '+os.length+' '+t('commande(s) reconnue(s)')+(m.unknown.length? ' · '+m.unknown.length+' '+t('inconnu(s)') : ''), m.unknown.length?'bad':'ok'); render();
+};
+Object.assign(AR, {'Importer une décharge':'استيراد كشف الدفع', 'Texte de la décharge':'نص كشف الدفع',
+  'Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'افتح كشف الدفع (PDF) من شركة التوصيل، حدّد الكل (Ctrl+A)، انسخ (Ctrl+C) والصق هنا. يُعرف كل طرد برقم تتبّعه، ويُحسب الربح من «الصافي» الحقيقي لكل طرد.',
+  'Aucun numéro de suivi trouvé dans le texte collé.':'لم يُعثر على أي رقم تتبّع في النص الملصق.', 'commande(s) reconnue(s)':'طلب/طلبات معروفة',
+  'colis inconnu(s) dans l\'ERP, non comptés':'طرد/طرود غير موجودة في الـ ERP، لم تُحسب', 'Net par colis illisible : vérifiez le Net reçu.':'تعذّرت قراءة الصافي لكل طرد: تحقّق من الصافي المستلم.',
+  'Aucune commande reconnue':'لا يوجد أي طلب معروف', 'N° transaction et Net reçu obligatoires':'رقم المعاملة والصافي المستلم إلزاميان', 'inconnu(s)':'غير معروف'});
+Object.assign(EN, {'Importer une décharge':'Import a payment statement', 'Texte de la décharge':'Statement text',
+  'Ouvrez la décharge (PDF) de la société de livraison, sélectionnez tout (Ctrl+A), copiez (Ctrl+C) et collez ici. Chaque colis est retrouvé par son numéro de suivi ; le bénéfice utilise le « Net » réel de chaque colis.':'Open the carrier\'s payment statement (PDF), select all (Ctrl+A), copy (Ctrl+C) and paste here. Each parcel is matched by its tracking number; profit uses each parcel\'s real Net.',
+  'Aucun numéro de suivi trouvé dans le texte collé.':'No tracking number found in the pasted text.', 'commande(s) reconnue(s)':'order(s) matched',
+  'colis inconnu(s) dans l\'ERP, non comptés':'parcel(s) not in the ERP, not counted', 'Net par colis illisible : vérifiez le Net reçu.':'Per-parcel Net unreadable: check the Net received.',
+  'Aucune commande reconnue':'No order matched', 'N° transaction et Net reçu obligatoires':'Transaction no. and Net received are required', 'inconnu(s)':'unknown'});
 
 /* ============================================================
    MENU DE L'ADMIN RÉORGANISABLE : glisser-déposer (ou flèches) des rubriques et des groupes.
