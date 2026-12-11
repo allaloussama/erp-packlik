@@ -849,3 +849,4 @@ html.pe-preview .wa-float,html.pe-preview .edit-bar{display:none}
   .kp-dl{grid-template-columns:1fr}
   .kp-item{flex-wrap:wrap}
 }
+.and-foot td{position:sticky;bottom:0;background:#F9FAFB;border-top:1px solid var(--line);z-index:1}
