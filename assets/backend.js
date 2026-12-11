@@ -5,7 +5,7 @@
    serveur au démarrage, envoie chaque modification locale, et reçoit celles des autres postes.
    ============================================================ */
 const COLLS = {products:PRODUCTS, orders:ORDERS, customers:CUSTOMERS, users:USERS, teams:TEAMS, suppliers:SUPPLIERS,
-  purchases:PURCHASES, sup_payments:SUP_PAYMENTS, dhd_payments:DHD_PAYMENTS, cashboxes:CASHBOXES, cash_moves:CASH_MOVES,
+  purchases:PURCHASES, sup_payments:SUP_PAYMENTS, dhd_payments:DHD_PAYMENTS, anderson:ANDERSON,cashboxes:CASHBOXES, cash_moves:CASH_MOVES,
   advances:ADVANCES, expenses:EXPENSES, ad_spend:AD_SPEND, stock_moves:STOCK_MOVES, activity:ACTIVITY, notifs:NOTIFS,
   carriers:CARRIERS, couriers:COURIERS, pixels:PIXELS, wilayas:WILAYAS};
 const META = {}; /* module Coût Meta : comptes Facebook et jetons, lisible par l'admin seul */

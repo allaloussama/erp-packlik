@@ -54,6 +54,7 @@ $v = fn(string $f): string => $f . '?v=' . filemtime(__DIR__ . '/' . $f);
 <script src="<?= $v('assets/delivery.js') ?>"></script>
 <script src="<?= $v('assets/meta.js') ?>"></script>
 <script src="<?= $v('assets/erp-plus.js') ?>"></script>
+<script src="<?= $v('assets/anderson.js') ?>"></script>
 <script src="<?= $v('assets/documents.js') ?>"></script>
 <script src="<?= $v('assets/shop-plus.js') ?>"></script>
 <script src="<?= $v('assets/page-editor.js') ?>"></script>

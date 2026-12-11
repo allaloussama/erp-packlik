@@ -10,7 +10,7 @@ pur, sans framework ni étape de compilation. Langues : français (source), arab
 
 - Boutique : `/#/` — ERP : `/admin` (redirige vers `/#/erp`).
 - En local : `php -S localhost:8080 router.php` (config `.claude/launch.json`, nom `packlik`).
-- Test : `php tests/smoke.php` (24 vérifications, base jetable).
+- Test : `php tests/smoke.php` (base jetable), `node tests/anderson.js` et `node tests/decharge.js`.
 - Compte de test local : `data/DEV-LOGIN.txt` (jamais versionné).
 
 ## Comment le code est construit
@@ -27,6 +27,7 @@ Les scripts se chargent dans l'ordre de `index.php` ; chaque fichier **surcharge
 | `assets/delivery.js` | Module Livraison (onglets Sociétés / Livreurs / Règles / Tarifs) |
 | `assets/meta.js` | Coût Meta |
 | `assets/erp-plus.js` | Catégories avec photo, produits (corbeille, actions groupées, grammage), éditeur riche, fournisseurs multiples, compta automatique, colonnes Source/Plateforme/Fournisseur |
+| `assets/anderson.js` | Paiements Anderson : import de la décharge (PDF / Excel / CSV), rapprochement suivi + référence, colis découpés (`o.andAlloc`), coût fournisseur par colis figé, règlement (`SUP_PAYMENTS.andId`), collection `anderson` (admin) |
 | `assets/documents.js` | Facture, proforma, bon de livraison, décharge (sur `o.docs`) |
 | `assets/shop-plus.js` | Mini-panier, panier + formulaire, slides, réglages formulaire/fiche produit, textes modifiables, page ERP « Boutique » |
 | `assets/page-editor.js` | Éditeur de pages : repères `data-pe`, styles / animations / déplacements / blocs par page (`SETTINGS.site.pages`), aperçu dans un cadre relié par `window.peBridge` |

@@ -1,5 +1,5 @@
 // node tests/decharge.js — lecture d'une décharge EcoTrack collée depuis le PDF (dechargeParse / dechargeMatch d'assets/erp-plus.js)
-const fs=require('fs'), assert=require('assert'), src=fs.readFileSync(__dirname+'/../assets/erp-plus.js','utf8');
+const fs=require('fs'), assert=require('assert'), src=fs.readFileSync(__dirname+'/../assets/erp-plus.js','utf8').replace(/\r\n/g,'\n');
 const grab=n=>src.slice(src.indexOf('function '+n+'('), src.indexOf('\n}\n', src.indexOf('function '+n+'('))+2);
 const ORDERS=[{id:1, ref:'PK-1013', tracking:'ECVCPA26112810289023'}, {id:2, ref:'PK-1068', tracking:'X', parcels:[{tracking:'ECVCPA26112910321129'},{tracking:'ECVCPA26112910321132'}]}];
 eval(grab('dechargeParse')+grab('dechargeMatch')+';globalThis.P=dechargeParse;globalThis.M=dechargeMatch;');
@@ -46,20 +46,20 @@ console.log('dhdPayCalc: OK');
   assert.deepStrictEqual([m.net, m.unknownNet], [7990, 480]); }
 console.log('EXCH: OK');
 
-// enregistrement : commande découpée sur deux décharges, n° de transaction saisi par erreur sur un autre versement
+// enregistrement (dechargeApply) : commande découpée sur deux décharges, n° de transaction saisi par erreur sur un autre versement
 { const DHD_PAYMENTS=[{id:'VDHD-2260', ext:'644302', orderIds:[3], gap:0}, {id:'VDHD-2261', orderIds:[1,2], gap:0}];
   const ORDERS=[{id:1, ref:'PK-1', status:'paid', tracking:'ECVA11111111', parcels:[{tracking:'ECVA11111111'},{tracking:'ECVA22222222'}], items:[{pid:1,q:1,cost:1000}], times:{}},
                 {id:2, ref:'PK-2', status:'transit', tracking:'ECVA33333333', items:[{pid:1,q:1,cost:500}], times:{}},
                 {id:3, ref:'PK-3', status:'paid', tracking:'PKL-1', items:[], times:{}}];
   const orderTotal=()=>9999, dhdFeeOf=()=>999, supOf=()=>1, dzd=x=>x, t=x=>x, log=()=>{}, toast=()=>{}, closeModal=()=>{}, render=()=>{};
   const setStatus=(o,st)=>{ o.status=st; }; let F={};
-  const val=id=>F[id]; const A={};
-  eval(grab('dechargeParse')+grab('dechargeMatch')+grab('dhdPayCalc')+';'+src.slice(src.indexOf('A.dechargeSave = '), src.indexOf('\n};\n', src.indexOf('A.dechargeSave = '))+3));
+  eval(grab('dechargeParse')+grab('dechargeMatch')+grab('dhdPayCalc')+grab('dechargeApply'));
+  const save=()=>dechargeApply(dechargeMatch(dechargeParse(F.dchTxt)), F.dchExt, F.dchDay, +F.dchNet);
   const row=(tr,m,n)=>`${tr}\t\t${m}\n/\t0\t0\t0\t0\t0\t0\t${m-n}\t${n}\n`;
   F={dchTxt:'636762\t2026-12-02 12:00:00\t0\t0\tRetenu\t5000\n'+row('ECVA11111111',3000,2500)+row('ECVA99999999',3000,2500), dchExt:'636762', dchDay:'2026-12-02', dchNet:'2500'};
-  A.dechargeSave();
+  save();
   F={dchTxt:'644302\t2026-12-06 12:00:00\t0\t0\tRetenu\t9000\n'+row('ECVA22222222',2000,1800)+row('ECVA33333333',6000,5200), dchExt:'644302', dchDay:'2026-12-06', dchNet:'7000'};
-  A.dechargeSave();
+  save();
   const P=id=>DHD_PAYMENTS.find(x=>x.ext===id);
   assert.strictEqual(DHD_PAYMENTS.find(x=>x.id==='VDHD-2260').ext, '', 'n° erroné retiré');
   assert.deepStrictEqual(ORDERS[0].dhdReal && [ORDERS[0].dhdReal.montant, ORDERS[0].dhdReal.net, ORDERS[0].dhdPaymentId], [5000, 4300, P('636762').id], 'PK-1 reste dans 636762 et cumule ses 2 colis');
@@ -68,15 +68,3 @@ console.log('EXCH: OK');
   assert.ok(!DHD_PAYMENTS.some(x=>x.id==='VDHD-2261'), 'versement vidé supprimé'); }
 console.log('dechargeSave: OK');
 
-// PDF : Net du dernier colis décalé au-dessus de sa ligne (positions réelles de la décharge 636762)
-{ eval(grab('pdfLines')+';globalThis.PL=pdfLines;');
-  const it=(s,x,y)=>({str:s, transform:[1,0,0,1,x,y]});
-  const nums=(y,a)=>a.map((v,i)=>it(v, 250+i*30, y));
-  const items=[it('#636762',40,700), it('2026-12-02',100,700), it('20',200,700), it('102 000 DA',300,700),
-    it('ECVCPA26113010338974',30,244), ...nums(244,['8.00','8380','430.00','0.00','0.00','0.00','0.00','0.00']), it('7950',546,244),
-    it('5850',546,227),
-    it('ECVCPA26113010347974',30,218), ...nums(218,['11.00','6810','810.00','0.00','0.00','0.00','150.00','0.00']),
-    ...nums(193,['116350','13200','0','0','0','1150','0']), it('102000',541,193)];
-  const d=P(PL(items));
-  assert.deepStrictEqual(d.rows.map(r=>r.net), [7950, 5850]); }
-console.log('pdfLines: OK');

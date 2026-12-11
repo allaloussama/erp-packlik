@@ -494,6 +494,7 @@ const poTotal = po => po.items.reduce((s,i)=>s+i.cost*(po.status==='received'?i.
 /* Paiements au fournisseur, commande par commande :
    livrée → « en attente DHD » ; payée par DHD → « pending » (à régler) ; réglée → clôturée */
 const SUP_PAYMENTS = [];
+const ANDERSON = []; /* paiements Anderson importés : voir assets/anderson.js */
 (function(){
   const closed = ORDERS.filter(o=>o.status==='closed').sort((a,b)=>a.times.paid-b.times.paid);
   const weeks = {}; closed.forEach(o=>{ const k=Math.floor((NOW-o.times.paid)/(5*DAY)); (weeks[k]=weeks[k]||[]).push(o); });

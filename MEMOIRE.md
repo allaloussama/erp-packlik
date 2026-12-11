@@ -2,6 +2,21 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 11 décembre 2026 — Module « Paiements Anderson » et règlement du fournisseur
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Importer la décharge Anderson (PDF, Excel, CSV) avec aperçu avant enregistrement | Nouveau menu « Paiements Anderson » (admin). PDF lu par position du texte (colonnes d'après les en-têtes, lignes d'après le n° de suivi) : références vides, noms arabes (NFKC), cellules sur deux lignes, Net décalé du dernier colis. `.xlsx` lu sans bibliothèque, `.xls` exporté en HTML, CSV `;`/`,`/tabulation ; le vieux `.xls` binaire est refusé avec un message (l'enregistrer en .xlsx). Contrôles : colis lus / annoncés, chaque total de colonne, Montant − frais = Net, Net = total du document. Cellules corrigeables, ligne ajoutable ; confirmation malgré un écart seulement après « J'ai vérifié les écarts ». Rien n'est écrit avant « Confirmer l'import » ; un import abandonné laisse une trace sans montant. Vérifié sur la vraie décharge 636762 | `assets/anderson.js`, `tests/anderson.js`, `tests/fixtures/anderson-636762.json` (positions réelles, noms et téléphones remplacés) |
+| Rapprocher par n° de suivi et référence | Suivi = colis, référence = commande (`PK-1068-2` → `PK-1068`). Référence vide → suivi seul. Suivi et référence sur deux commandes → « Conflit », choix explicite. Commande retournée / annulée dans l'ERP → « À vérifier » | `andEval` |
+| Commandes découpées (dans l'ERP ou chez Anderson) | Contenu d'un colis : découpage de l'ERP (`o.parcels`) ou contenu saisi (`o.andAlloc[suivi]`, onglet « Colis découpés »). Suivi inconnu d'une commande connue → « Contenu du colis à saisir », pas de coût tant qu'il n'est pas saisi. La somme des colis ne peut pas dépasser la commande | `andContents`, `andAlSave` |
+| Coût fournisseur par colis, figé | Coût = quantité × prix d'achat actuel du produit (sinon celui de la ligne de commande), calculé pour chaque colis livré du paiement, figé dans la ligne (`r.lines`) à la confirmation. Un prix modifié ensuite ne change rien ; correction = ajustement daté et signé | `andFreeze`, `A.andAdj` |
+| Règlement fournisseur, paiements partiels, pas de double paiement | Paiement saisi (montant, date, mode, référence, notes) → `SUP_PAYMENTS` avec `andId` (sort de la Réserve fournisseur, visible dans le portail fournisseur). Montant plafonné au reste à payer. « Payé » seulement quand les paiements couvrent le coût. Une commande dont un colis est réglé ici quitte « À régler » de Fournisseurs (état `anderson`) ; le reste à payer du module s'ajoute au solde du fournisseur | `A.andPaySave`, `supStateOf`, `supBalanceOf` |
+| Doublons | Même paiement : id `AND-<n° transaction>` = clé primaire du serveur (second import refusé, test dans `tests/smoke.php`). Même suivi deux fois dans le fichier → « Doublon » ; suivi déjà dans un autre paiement → signalé, non recompté. Réimport seulement après « Annuler l'import » (impossible si le fournisseur a déjà été payé), l'ancien import reste dans l'historique | `andDone`, `A.andVoid` |
+| Tableau de bord, détail, historique | Onglets : Tableau de bord financier (10 indicateurs, filtres date / paiement / fournisseur / statut), Importer, Historique des imports, Rapprochement des suivis, Colis découpés, Règlement fournisseur, Paiements fournisseur ; page de chaque paiement (`#/erp/anderson/AND-…`) avec export CSV | `viewAnderson` |
+| Ne pas casser l'existant | La confirmation garde l'effet de l'ancien import de décharge (versement comptable `VDHD-…`, commandes « Payées ») via `dechargeApply` ; le bouton « Importer une décharge » de Comptabilité ouvre ce module | `assets/erp-plus.js`, `tests/decharge.js` |
+
+Non fait : lecture OCR d'un PDF scanné (message d'erreur, passer par l'Excel), `.xls` binaire 97-2003, application mobile (le module est sur le site seulement). Le compte fournisseur ne lit pas la collection `anderson` : son portail (site et application) montre encore ces commandes « à régler » commande par commande, au coût de la commande entière. `php tests/smoke.php` non lancé ici (PHP absent du poste).
+
 ## 7 décembre 2026 — Versements EcoTrack lus par l'API
 
 | Demande | Ce qui a été fait | Où |

@@ -123,6 +123,13 @@ check(array_column(array_column($after['data']['users'], 2), 'role', 'id')[2] ==
 check(count($res['rejected']) === 1, 'conflit : une écriture basée sur une version périmée est refusée');
 [$c, $res] = call('sync', ['since' => $after['rev'], 'del' => [['c' => 'orders', 'id' => (string) $o['id']]]], $admin, $csrf);
 check(count($res['rejected']) === 1, 'une commande ne se supprime pas');
+$pay = ['id' => 'AND-636762', 'ext' => '636762', 'status' => 'confirmed', 'rows' => []];
+[$c, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'anderson', 'id' => 'AND-636762', 'd' => $pay, 'base' => 0]]], $admin, $csrf);
+check($c === 200 && !$res['rejected'], 'paiement Anderson enregistré par l\'admin');
+[$c, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'anderson', 'id' => 'AND-636762', 'd' => ['rows' => [1]] + $pay, 'base' => 0]]], $admin, $csrf);
+check(count($res['rejected']) === 1, 'paiement Anderson : le même n° de transaction ne s\'importe pas deux fois');
+[$c, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'anderson', 'id' => 'AND-1', 'd' => $pay, 'base' => 0]]], $agent, $acsrf);
+check(!isset(call('boot', null, $agent)[1]['data']['anderson']) && count($res['rejected']) === 1, 'paiements Anderson : ni lus ni écrits par un agent');
 check(call('logout', [], $agent, $acsrf)[0] === 200 && call('sync', ['since' => 0], $agent, $acsrf)[0] === 401, 'déconnexion : session fermée');
 
 // livreur : ne voit que ses commandes, ne change que la livraison

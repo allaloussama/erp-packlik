@@ -170,6 +170,7 @@ function acl(): array {
 		'purchases' => [['admin', 'gerant', 'fournisseur'], ['admin', 'gerant', 'fournisseur']],
 		'sup_payments' => [['admin', 'fournisseur'], ['admin', 'fournisseur']],
 		'dhd_payments' => [$adm, $adm],
+		'anderson' => [$adm, $adm], // paiements Anderson importés : id « AND-<n° de transaction> », unique (clé primaire)
 		'cashboxes' => [$adm, $adm],
 		'cash_moves' => [$adm, $adm],
 		'advances' => [$adm, $adm],
