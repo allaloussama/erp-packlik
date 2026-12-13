@@ -2,6 +2,16 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 13 décembre 2026 — Paiements Anderson : colis ajoutés à la main, relevé fournisseur PDF / Excel
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Compléter un colis « Non rapproché » traité hors ERP, sans créer de commande | Bouton « Ajouter manuellement » : référence, client, notes facultatifs ; produits du catalogue (prix d'achat repris, modifiable) ou nom libre avec prix saisi. Gardé sur la ligne du paiement : `r.st='manual'`, `r.lines` (source MANUAL), `r.manual` (créé par / le, modifié par / le, versions précédentes dans `hist`). Refusé si le suivi est connu d'une commande (« Rattacher »), déjà dans un autre paiement ou saisi deux fois, ou si le colis n'a rien encaissé. Un colis manuel n'est plus recalculé ni rattachable (compté une fois). Modifiable tant qu'aucun paiement fournisseur enregistré ne l'inclut ; ensuite correction par ajustement | `andManBlock`, `A.andManSave`, `andLocked` |
+| Coût fournisseur ERP + manuel | `andCalc` : `erp`, `man`, `adj` ; total, reste à payer, trésorerie et solde fournisseur incluent les colis manuels ; le paiement fournisseur les reprend (`lines[].items[].name`, sans `orderId`) | `andCalc`, `A.andPaySave`, `supPayDetail` (app.js) |
+| Relevé de règlement fournisseur | « Télécharger PDF » : relevé A4 par fournisseur (colis ERP et manuels, produits, résumé, reste à payer, notes, signatures), imprimé avec le mécanisme des factures → « Enregistrer au format PDF ». « Exporter Excel » : vrai `.xlsx` écrit sans bibliothèque (feuilles Résumé et Détail produits, formules `SUMIFS` / `SUBTOTAL`, format DA, filtre, en-tête figé) ; ouvert et recalculé par Excel sans réparation | `andStmtHtml`, `andXlsxBuild`, `andZip` |
+
+Tests M1–M12 dans `tests/anderson.js`. Non fait : PDF généré directement en fichier (le navigateur l'enregistre depuis l'impression), application mobile.
+
 ## 11 décembre 2026 — Module « Paiements Anderson » et règlement du fournisseur
 
 | Demande | Ce qui a été fait | Où |

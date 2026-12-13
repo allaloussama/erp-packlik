@@ -10,19 +10,19 @@ const eq=(a,b,m)=>assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b, m); /
 
 function world(){
   const F={}, toasts=[];
-  const ctx={F, toasts, console, URL, TextDecoder, Response, Blob, DecompressionStream, queueMicrotask, Date, Math, JSON, Object, Array, Set, String, Number, isFinite, Promise,
+  const ctx={F, toasts, console, URL, TextDecoder, TextEncoder, Response, Blob, DecompressionStream, queueMicrotask, Date, Math, JSON, Object, Array, Set, String, Number, isFinite, Promise,
     S:{ui:{}, role:'admin'}, ORDERS:[], PBY:{}, SUPPLIERS:[{id:1, name:'Fournisseur A'}, {id:2, name:'Fournisseur B'}], SUP_PAYMENTS:[], ANDERSON:[], DHD_PAYMENTS:[], CBX:{reserve:{balance:100000}},
     MENUS:{admin:[['',[['fournisseurs','factory','Fournisseurs']]]]}, MENU_BASE:[['',[['fournisseurs','factory','Fournisseurs']]]], ERP_VIEWS:{admin:{}}, A:{}, CH:{}, IN:{}, AR:{}, EN:{},
     t:s=>s, esc:s=>String(s??''), nf:n=>String(Math.round(n)), dzd:n=>Math.round(n)+' DZD', fDate:()=>'', fDT:()=>'', ic:()=>'', card:(a,b)=>b, kpi:(l,v)=>l+':'+v, erpShell:(p,t,s,b)=>b, emptyRow:()=>'',
     openModal:()=>{}, modalTpl:()=>'', closeModal:()=>{}, toast:(m,k)=>toasts.push([m,k]), log:()=>{}, hist:(o,a)=>(o.history||(o.history=[])).push(a), val:id=>F[id]??'', render:()=>{},
     route:()=>({parts:[], q:{}}), cashMove:(b,a)=>{ ctx.CBX[b].balance+=a; }, me:()=>({name:'Admin'}), seesCost:()=>true, downloadCSV:()=>{}, uid:()=>Math.random().toString(36).slice(2), isoDay:()=>'2026-12-11',
-    stName:s=>s, orderTotal:o=>o.total||0, dhdFeeOf:()=>500, setStatus:(o,st)=>{ o.status=st; }, document:{addEventListener(){}}, location:{href:'http://x/', hash:''}, prompt:()=>'erreur de fichier'};
+    stName:s=>s, orderTotal:o=>o.total||0, dhdFeeOf:()=>500, setStatus:(o,st)=>{ o.status=st; }, document:{addEventListener(){}, querySelectorAll:()=>[]}, PRODUCTS:[], CBY:{}, docCo:()=>({name:'PACKLIK', address:'', phone:'', color:'#FD6400', footer:''}), location:{href:'http://x/', hash:''}, prompt:()=>'erreur de fichier'};
   vm.createContext(ctx);
   vm.runInContext([grab(app,'expand'), 'const supOf = pid => (PBY[pid]||{}).supplierId || 1;', 'const supName = id => (SUPPLIERS.find(s=>s.id===id)||{}).name || "—";',
     line(plus,'const SHIP_ROAD'), line(plus,'const supShareOf'), line(plus,'const supPaidFor'), line(plus,'function supStateOf('), line(plus,'const supOrders'), grab(plus,'supBalanceOf'),
     grab(plus,'dechargeParse'), grab(plus,'dechargeMatch'), grab(plus,'dhdPayCalc'), grab(plus,'dechargeApply'), read('anderson.js')].join('\n'), ctx);
   const R=c=>vm.runInContext(c, ctx);
-  R(`[{id:1,name:'Barquette',cost:50},{id:2,name:'Couvercle',cost:20},{id:3,name:'Sac',cost:0},{id:4,name:'Boîte',cost:100,supplierId:2}].forEach(p=>PBY[p.id]=p)`);
+  R(`[{id:1,name:'Barquette',cost:50},{id:2,name:'Couvercle',cost:20},{id:3,name:'Sac',cost:0},{id:4,name:'Boîte',cost:100,supplierId:2}].forEach(p=>{ PBY[p.id]=p; PRODUCTS.push(p); })`);
   return {ctx, R, F, toasts};
 }
 const O=(id, ref, tracking, items, extra)=>({id, ref, tracking, items:items.map(([pid,q])=>({pid,q,cost:0})), status:'transit', times:{}, history:[], ...extra});
@@ -166,4 +166,65 @@ console.log('4, 5, 6, 10, 11, 15, 17. Rapprochement, découpage, doublon de paie
   // annulation impossible une fois le fournisseur payé
   R(`A.andVoid({dataset:{d:'AND-700001'}})`); assert.strictEqual(d1.status, 'confirmed'); }
 console.log('7, 8, 9, 12, 13, 14. Plusieurs paiements, doublons, règlement fournisseur, prix figés : OK');
+
+/* Colis hors ERP ajoutés à la main + relevé fournisseur PDF / Excel (scénarios M1–M12) */
+{ const {ctx, R, F, toasts}=world();
+  ctx.ORDERS.push(O(1,'PK-3000','TA0000000001',[[1,2]]), O(2,'PK-3001','TR0000000009',[[1,1]], {status:'returned'}));
+  R('andDraft')(await R('andReadFile')({arrayBuffer:async()=>new TextEncoder().encode(csv(sheet('800001','2026-12-12',[
+    ['TA0000000001','PK-3000',3000,400], ['TX0000000002','',4000,500], ['TX0000000003','',2000,300], ['TX0000000004','',300,300], ['TR0000000009','PK-3001',1000,300]]))).buffer}), 'm.csv');
+  R('S.ui.and.draft.ack=true'); R('A.andConfirm()');
+  const d=ctx.ANDERSON[0], at=()=>d.rows.map(r=>r.st), nOrders=ctx.ORDERS.length, last=()=>toasts.pop()[0];
+  d.rows[3].montant=0; // colis retourné : rien encaissé
+  eq(at(), ['ok','unmatched','unmatched','unmatched','review']);
+  // M1–M4 : un colis, plusieurs produits, un du catalogue (prix repris), un hors catalogue (prix saisi)
+  R("A.andMan({dataset:{d:'AND-800001', i:'1'}})"); const M=()=>ctx.S.ui.and.man;
+  eq([M().ref, M().L.length], ['',1]);
+  M().L=[{name:'Barquette', q:3, cost:0}, {name:'Carton spécial', q:2, cost:75}];
+  assert.ok(R('andManMatch')(M()), 'M3. produit du catalogue reconnu'); eq([M().L[0].pid, M().L[0].cost, M().L[1].pid], [1,50,null], 'M3–M4. prix d\'achat repris, produit libre gardé');
+  M().ref='EXT-77'; M().name='Client hors ERP'; R('A.andManSave()');
+  const r=d.rows[1];
+  eq([r.st, r.cost, r.orderId||null, r.track, r.manual.ref, r.manual.by, r.lines.map(l=>[l.name,l.q,l.cost,l.sid])], ['manual',300,null,'TX0000000002','EXT-77','Admin',[['Barquette',3,50,1],['Carton spécial',2,75,1]]]);
+  assert.strictEqual(ctx.ORDERS.length, nOrders, 'M1. aucune commande créée');
+  let c=R('andCalc')(d); eq([c.erp, c.man, c.cost, c.manN, c.cash], [100,300,400,1,c.net-400], 'M1. coût ERP + manuel');
+  // M5 : modification avant règlement — ancienne version gardée
+  R("A.andMan({dataset:{d:'AND-800001', i:'1'}})"); M().L[1].cost=80; R('A.andManSave()');
+  eq([r.cost, r.manual.hist.length, r.manual.hist[0].cost, r.manual.updBy], [310,1,300,'Admin']);
+  assert.match(d.audit.at(-1).note, /300 DZD → 310 DZD/);
+  // M6 : n° de suivi connu de l'ERP → « Rattacher », pas de saisie manuelle ; doublon dans un autre paiement
+  ctx.ORDERS.push(O(3,'PK-3002','TX0000000003',[[2,1]])); R("A.andMan({dataset:{d:'AND-800001', i:'2'}})"); assert.match(last(), /existe dans la commande PK-3002/);
+  R('andDraft')(await R('andReadFile')({arrayBuffer:async()=>new TextEncoder().encode(csv(sheet('800002','2026-12-13',[['TX0000000002','',4000,500]]))).buffer}), 'n.csv');
+  assert.strictEqual(R('andEval(S.ui.and.draft.rows, "AND-800002")')[0].st, 'dupPrev', 'M6. même suivi dans un autre paiement : signalé');
+  R('S.ui.and.draft.ack=true'); R('A.andConfirm()');
+  R("A.andMan({dataset:{d:'AND-800002', i:'0'}})"); assert.match(last(), /Non rapproché/);
+  // M10 : une commande ERP qui reçoit ensuite ce suivi ne le recompte pas
+  ctx.ORDERS.push(O(4,'PK-3003','TX0000000002',[[1,9]])); R("A.andRefresh({dataset:{d:'AND-800001'}})");
+  eq([r.st, d.rows[2].st, R('andCalc')(d).cost], ['manual','ok',100+310+20], 'M10. compté une seule fois (TX…03 rattaché à PK-3002 au recalcul)');
+  R('S.ui.and.al={d:null, i:null, oid:4, track:"TX0000000002", ref:"", cand:[]}'); Object.assign(F, {alTrk:'TX0000000002', alq_0:'1'}); R('A.andAlSave()'); assert.match(last(), /ajustement/);
+  // M11 : colis non livré (retour, statut ERP retourné) : aucun coût payable
+  R("A.andMan({dataset:{d:'AND-800001', i:'3'}})"); assert.match(last(), /sans encaissement/);
+  R("A.andMan({dataset:{d:'AND-800001', i:'4'}})"); assert.match(last(), /Non rapproché/);
+  c=R('andCalc')(d); assert.strictEqual(c.cost, 430, 'M11. retour et commande retournée exclus');
+  // M7 : relevé PDF (HTML imprimé) — colis ERP et manuels, reste à payer
+  const html=R('andStmtHtml')(d, 1);
+  for(const x of ['TA0000000001','TX0000000002','PK-3000','EXT-77','Client hors ERP','Carton spécial','>ERP<','>MANUAL<','430 DZD']) assert.ok(html.includes(x), 'M7. PDF : '+x);
+  assert.ok(!html.includes('TR0000000009') && !html.includes('TX0000000004'), 'M7. colis non payables absents');
+  // M8–M9 : classeur Excel (2 feuilles, formules, filtre) ; totaux = tableau de bord
+  const xb=R('andXlsxBuild')(d), z=await R('andUnzip')(xb.buffer);
+  eq(Object.keys(z).sort(), ['[Content_Types].xml','_rels/.rels','xl/_rels/workbook.xml.rels','xl/styles.xml','xl/workbook.xml','xl/worksheets/sheet1.xml','xl/worksheets/sheet2.xml']);
+  for(let p=0, n=0; n<7; n++){ const v=new DataView(xb.buffer), nl=v.getUint16(p+26,true), sz=v.getUint32(p+18,true), data=xb.subarray(p+30+nl, p+30+nl+sz);
+    assert.strictEqual(v.getUint32(p+14,true), zlib.crc32(data), 'CRC du zip'); p+=30+nl+sz; }
+  const s1=await z['xl/worksheets/sheet1.xml'](), s2=await z['xl/worksheets/sheet2.xml'](), cell=(x,ref)=>(x.match(new RegExp('<c r="'+ref+'"[^>]*>(?:<f>([^<]*)</f>)?<v>([^<]*)</v>'))||[]).slice(1);
+  eq([cell(s1,'B11'), cell(s1,'B12'), cell(s1,'B14'), cell(s1,'B15'), cell(s1,'B16'), cell(s1,'B17')],
+     [["SUMIFS('Détail produits'!J2:J5,'Détail produits'!E2:E5,&quot;ERP&quot;)",'120'], ["SUMIFS('Détail produits'!J2:J5,'Détail produits'!E2:E5,&quot;MANUAL&quot;)",'310'], ['B11+B12+B13','430'], [null,'0'], ['B14-B15','430'], ['B10-B14', String(c.net-430)]]);
+  assert.ok(s2.includes('<autoFilter ref="A1:K5"/>') && s2.includes('state="frozen"') && s2.includes('<f>H3*I3</f><v>150</v>') && s2.includes('<f>SUBTOTAL(109,J2:J5)</f><v>430</v>') && s2.includes('Carton spécial') && s2.includes('>MANUAL<'), 'M8. détail : formules, total, filtre');
+  assert.strictEqual(R('andAll')().sup[1], 430, 'M9. le solde fournisseur global reprend les colis manuels');
+  // M12 : règlement commencé → la saisie manuelle ne se modifie plus (ajustement) ; le paiement reprend le colis manuel
+  Object.assign(F, {apS:'1', apA:'200', apD:'2026-12-13', apM:'Espèces', apR:'', apN:''}); R("A.andPaySave({dataset:{d:'AND-800001'}})");
+  const pf=ctx.SUP_PAYMENTS[0], ml=pf.lines.find(l=>l.track==='TX0000000002');
+  eq([pf.orderIds, ml.orderId, ml.ref, ml.items.map(i=>i.name), pf.lines.reduce((s,l)=>s+l.amount,0)], [[1,3],null,'EXT-77',['Barquette','Carton spécial'],430]);
+  R("A.andMan({dataset:{d:'AND-800001', i:'1'}})"); assert.match(last(), /ajustement/);
+  assert.ok(!R('andLocked')(d, {track:'TZ0000000099'}), 'M12. un colis absent des paiements enregistrés reste modifiable');
+  ctx.S.ui.and.man={d:'AND-800001', i:1, ref:'', name:'', note:'', sid:1, L:[{name:'X', q:1, cost:1}]}; R('A.andManSave()'); assert.match(last(), /ajustement/);
+  eq([r.cost, R('andCalc')(d).due], [310,230], 'M12. rien modifié en silence'); }
+console.log('M1–M12. Colis ajoutés manuellement, relevé PDF et Excel : OK');
 })().catch(e=>{ console.error(e); process.exit(1); });

@@ -27,7 +27,7 @@ Les scripts se chargent dans l'ordre de `index.php` ; chaque fichier **surcharge
 | `assets/delivery.js` | Module Livraison (onglets Sociétés / Livreurs / Règles / Tarifs) |
 | `assets/meta.js` | Coût Meta |
 | `assets/erp-plus.js` | Catégories avec photo, produits (corbeille, actions groupées, grammage), éditeur riche, fournisseurs multiples, compta automatique, colonnes Source/Plateforme/Fournisseur |
-| `assets/anderson.js` | Paiements Anderson : import de la décharge (PDF / Excel / CSV), rapprochement suivi + référence, colis découpés (`o.andAlloc`), coût fournisseur par colis figé, règlement (`SUP_PAYMENTS.andId`), collection `anderson` (admin) |
+| `assets/anderson.js` | Paiements Anderson : import de la décharge (PDF / Excel / CSV), rapprochement suivi + référence, colis découpés (`o.andAlloc`), coût fournisseur par colis figé, colis hors ERP saisis à la main (`r.manual`), relevé fournisseur PDF / `.xlsx`, règlement (`SUP_PAYMENTS.andId`), collection `anderson` (admin) |
 | `assets/documents.js` | Facture, proforma, bon de livraison, décharge (sur `o.docs`) |
 | `assets/shop-plus.js` | Mini-panier, panier + formulaire, slides, réglages formulaire/fiche produit, textes modifiables, page ERP « Boutique » |
 | `assets/page-editor.js` | Éditeur de pages : repères `data-pe`, styles / animations / déplacements / blocs par page (`SETTINGS.site.pages`), aperçu dans un cadre relié par `window.peBridge` |

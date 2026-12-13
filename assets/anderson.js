@@ -20,7 +20,8 @@ const AND_COLS = [['track',/track|suivi/i], ['ref',/^r[ée]f/i], ['name',/stinat
 const AND_LABEL = {montant:'Montant', liv:'Tarif livraison', surf:'Sur-facturation', sms:'SMS', com:'Commission recouvrement', stock:'Tarif stockage', tpoids:'Tarif poids', net:'Net', kg:'Poids'};
 const AND_ST = {ok:['Rapproché','green'], unmatched:['Non rapproché','red'], conflict:['Conflit référence / suivi','red'], alloc:['Contenu du colis à saisir','amber'],
   noprice:['Prix d\'achat manquant','amber'], review:['À vérifier','amber'], dup:['Doublon dans le fichier','red'], dupPrev:['Déjà dans un autre paiement','red'],
-  paidOld:['Fournisseur déjà payé (ancien règlement)','blue'], nocost:['Sans coût fournisseur','blue']};
+  paidOld:['Fournisseur déjà payé (ancien règlement)','blue'], nocost:['Sans coût fournisseur','blue'], manual:['Ajouté manuellement','green']};
+const AND_PAYABLE = ['ok','manual']; // colis dont le coût fournisseur est dû : rapprochés ERP + saisis à la main (r.manual)
 const AND_OPEN = ['unmatched','conflict','alloc','noprice','review']; // à résoudre : pas de coût fournisseur tant qu'elles restent ouvertes
 const AND_PAY = {void:['Import annulé','red'], none:['Rien à payer',''], settled:['Réglé — à payer','blue'], partial:['Partiellement payé','amber'], paid:['Payé','green']};
 const andBadge = (m, k) => { const [l,c]=m[k]||[k,'']; return `<span class="badge ${c}">${t(l)}</span>`; };
@@ -166,7 +167,7 @@ function andIndex(){
 // n° de suivi déjà présents dans un autre paiement confirmé
 function andDone(selfId){ const m={}; ANDERSON.forEach(d=>{ if(d.status==='confirmed' && d.id!==selfId) d.rows.forEach(r=>{ if(r.st!=='dup' && r.track) m[andUp(r.track)] ||= d; }); }); return m; }
 function andLinks(){ const m={}; ANDERSON.forEach(d=>{ if(d.status==='confirmed') d.rows.forEach(r=>{ if(r.orderId && r.st!=='dup' && !/-EXCH$/i.test(r.track)) (m[r.orderId] ||= new Set()).add(andUp(r.track)); }); }); return m; }
-const andFrozen = k => ANDERSON.some(d=>d.status==='confirmed' && d.rows.some(r=>r.st==='ok' && andUp(r.track)===k));
+const andFrozen = k => ANDERSON.some(d=>d.status==='confirmed' && d.rows.some(r=>AND_PAYABLE.includes(r.st) && andUp(r.track)===k));
 /* contenu d'un colis : saisi (colis créé chez Anderson) > colis du découpage ERP > commande entière si c'est son seul colis connu */
 function andContents(o, k, others){
   const a=(o.andAlloc||{})[k]; if(a) return {items:a, src:'manual'};
@@ -228,13 +229,15 @@ function andRefresh(d, action){
 /* ---------- calculs ---------- */
 function andCalc(d){
   const R=d.rows||[], sum=f=>R.reduce((s,r)=>s+(+r[f]||0),0), sup={}, paidBy={};
-  R.forEach(r=>{ if(r.st==='ok') (r.lines||[]).forEach(l=>sup[l.sid]=(sup[l.sid]||0)+l.total); });
+  R.forEach(r=>{ if(AND_PAYABLE.includes(r.st)) (r.lines||[]).forEach(l=>sup[l.sid]=(sup[l.sid]||0)+l.total); });
   (d.adj||[]).forEach(a=>sup[a.sid]=(sup[a.sid]||0)+a.amount); // corrections tracées
+  const part=st=>R.filter(r=>r.st===st).reduce((s,r)=>s+andRowCost(r),0), adj=(d.adj||[]).reduce((s,a)=>s+a.amount,0);
   const pays=SUP_PAYMENTS.filter(p=>p.andId===d.id); pays.forEach(p=>paidBy[p.supplierId]=(paidBy[p.supplierId]||0)+p.amount);
   const cost=Object.values(sup).reduce((a,b)=>a+b,0), paid=pays.reduce((s,p)=>s+p.amount,0), montant=sum('montant'), fee=sum('fee'), net=sum('net'), liv=sum('liv');
   const open=R.filter(r=>AND_OPEN.includes(r.st)).length;
   return {montant, fee, liv, extra:fee-liv, net, sup, paidBy, cost, paid, due:cost-paid, margin:montant-cost, cash:net-cost, open, pays,
-    linked:R.filter(r=>r.orderId).length, delivered:R.filter(r=>r.st!=='dup').length, settledN:R.filter(r=>r.st==='ok').length,
+    erp:part('ok'), man:part('manual'), adj, manN:R.filter(r=>r.st==='manual').length,
+    linked:R.filter(r=>r.orderId).length, delivered:R.filter(r=>r.st!=='dup').length, settledN:R.filter(r=>AND_PAYABLE.includes(r.st)).length,
     pay: d.status==='void'? 'void' : cost<=0? 'none' : paid<=0? 'settled' : paid+0.5<cost? 'partial' : 'paid', recon: d.status!=='void' && (open>0 || (d.warn||[]).length>0)};
 }
 let andMemo=null; // calculs partagés pendant un même rendu (remis à zéro à chaque rendu)
@@ -412,15 +415,162 @@ A.andPaySave = el=>{ const d=ANDERSON.find(x=>x.id===el.dataset.d); if(!d || d.s
   const c=andCalc(d), sid=+val('apS'), due=(c.sup[sid]||0)-(c.paidBy[sid]||0), amount=Math.round(+val('apA')||0);
   if(!(amount>0)){ toast(t('Montant invalide'),'bad'); return; }
   if(amount>due+0.5){ toast(t('Le montant dépasse le reste à payer')+' ('+dzd(due)+')','bad'); return; } // pas de double paiement
-  const rows=d.rows.filter(r=>r.st==='ok' && (r.lines||[]).some(l=>l.sid===sid)), id='PF-'+(Math.max(100, ...SUP_PAYMENTS.map(p=>+String(p.id).split('-')[1]||0))+1);
+  const rows=d.rows.filter(r=>AND_PAYABLE.includes(r.st) && (r.lines||[]).some(l=>l.sid===sid)), id='PF-'+(Math.max(100, ...SUP_PAYMENTS.map(p=>+String(p.id).split('-')[1]||0))+1);
   SUP_PAYMENTS.push({id, supplierId:sid, at:Date.parse(val('apD')+'T12:00:00')||Date.now(), andId:d.id, amount, mode:val('apM'), ref:val('apR').trim(), note:val('apN').trim(),
-    orderIds:[...new Set(rows.map(r=>r.orderId))], proof:'', by:me().name, confirmedAt:null,
-    lines:rows.map(r=>{ const o=ORDERS.find(x=>x.id===r.orderId)||{times:{}}, L=r.lines.filter(l=>l.sid===sid);
-      return {orderId:r.orderId, ref:o.ref, track:r.track, deliveredAt:o.times.delivered, dhdPaidAt:o.times.paid, items:L.map(l=>({pid:l.pid, q:l.q, cost:l.cost})), amount:L.reduce((s,l)=>s+l.total,0)}; })});
+    orderIds:[...new Set(rows.map(r=>r.orderId).filter(Boolean))], proof:'', by:me().name, confirmedAt:null,
+    lines:rows.map(r=>{ const o=ORDERS.find(x=>x.id===r.orderId), L=r.lines.filter(l=>l.sid===sid), day=Date.parse(d.day+'T12:00:00'); // colis manuel : pas de commande, date du paiement Anderson
+      return {orderId:r.orderId||null, ref:andRefOf(r,o)||r.track, track:r.track, deliveredAt:o? o.times.delivered : day, dhdPaidAt:o? o.times.paid : day, items:L.map(l=>({pid:l.pid, name:l.name, q:l.q, cost:l.cost})), amount:L.reduce((s,l)=>s+l.total,0)}; })});
   if(CBX.reserve) cashMove('reserve', -amount, 'Paiement fournisseur', id, supName(sid)+' · Anderson #'+d.ext);
   d.audit.push({at:Date.now(), by:me().name, action:'Paiement fournisseur '+id, note:supName(sid)+' · '+dzd(amount)+' · '+val('apM')});
   log('Paiement fournisseur', id, supName(sid)+' · '+dzd(amount)+' · Anderson #'+d.ext);
   closeModal(); toast(t('Paiement enregistré')+' : '+dzd(amount),'ok'); render(); };
+
+/* ---------- colis hors ERP saisis à la main : produits et prix d'achat gardés sur la ligne du paiement (r.manual, r.lines),
+   jamais de commande créée ; le n° de suivi d'Anderson reste celui de la ligne ---------- */
+// colis déjà inclus dans un paiement fournisseur enregistré : il ne change plus que par ajustement
+const andLocked = (d, r) => SUP_PAYMENTS.some(p=>p.andId===d.id && (p.lines||[]).some(l=>andUp(l.track)===andUp(r.track)));
+const andSrc = r => r.st==='manual'? 'MANUAL' : 'ERP';
+const andRefOf = (r, o) => o? o.ref : (r.manual||{}).ref || r.ref || '';
+const andCliOf = (r, o) => (r.manual||{}).name || r.name || (o? (CBY[o.customerId]||{}).name || '' : '');
+// raison pour laquelle cette ligne ne peut pas être saisie à la main (null = possible)
+function andManBlock(d, i){
+  const r=d.rows[i], k=andUp(r && r.track);
+  if(!r || d.status!=='confirmed') return t('Paiement non confirmé');
+  if(!k) return t('n° de suivi absent');
+  if(r.st==='manual' && andLocked(d, r)) return t('Règlement fournisseur déjà commencé : la correction passe par un ajustement');
+  if(!['unmatched','manual'].includes(r.st)) return t('Seul un colis « Non rapproché » peut être ajouté manuellement');
+  if(!(+r.montant>0)) return t('Colis sans encaissement (retour ?) : pas de coût fournisseur');
+  const o=[...(andIndex().track[k]||[])][0]; if(o) return t('Ce n° de suivi existe dans la commande')+' '+o.ref+' : '+t('utilisez « Rattacher »');
+  const other=andDone(d.id)[k]; if(other) return t('Ce n° de suivi est déjà dans le paiement')+' #'+other.ext;
+  if(d.rows.some((x,j)=>j!==i && andUp(x.track)===k && x.st!=='dup')) return t('Ce n° de suivi est déjà saisi dans ce paiement');
+  return null;
+}
+const andManTot = M => M.L.reduce((s,l)=>s+(+l.q||0)*(+l.cost||0),0);
+// nom tapé = produit du catalogue → son prix d'achat actuel (modifiable ensuite) ; true si un produit vient d'être reconnu
+function andManMatch(M){ let hit=false;
+  M.L.forEach(l=>{ const p=PRODUCTS.find(x=>x.status!=='corbeille' && x.name===String(l.name||'').trim());
+    if(!p) l.pid=null; else if(p.id!==l.pid){ l.pid=p.id; l.cost=+p.cost||0; hit=true; } });
+  return hit; }
+function andManRead(){ const M=S.ui.and.man, all=[...document.querySelectorAll('.modal [data-in^="andMan"]')];
+  all.forEach(el=>{ const k=el.dataset.k; if(el.dataset.in==='andManF') M[k]=el.value; else if(k!=='name' && M.L[+el.dataset.j]) M.L[+el.dataset.j][k]=+el.value; });
+  all.forEach(el=>{ if(el.dataset.in==='andManL' && el.dataset.k==='name' && M.L[+el.dataset.j]) M.L[+el.dataset.j].name=el.value; }); // noms en dernier : un produit reconnu remplace le prix
+  return andManMatch(M); }
+A.andMan = el=>{ const d=ANDERSON.find(x=>x.id===el.dataset.d), i=+el.dataset.i, r=d && d.rows[i]; if(!r) return;
+  const why=andManBlock(d, i); if(why){ toast(why,'bad'); return; }
+  const m=r.manual||{}, L=r.st==='manual'? r.lines.map(l=>({pid:l.pid||null, name:l.name, q:l.q, cost:l.cost})) : [];
+  S.ui.and.man={d:d.id, i, ref:m.ref ?? r.ref ?? '', name:m.name ?? r.name ?? '', note:m.note||'', sid:m.sid || (SUPPLIERS[0]||{}).id || 1, L:L.length? L : [{pid:null, name:'', q:1, cost:0}]};
+  andManModal(); };
+function andManModal(){
+  const M=S.ui.and.man, d=ANDERSON.find(x=>x.id===M.d), r=d.rows[M.i], inp=(k,l,a)=>`<div class="field"><label>${t(l)}<input class="input" value="${esc(M[k])}" data-in="andManF" data-k="${k}" ${a||''}></label></div>`;
+  openModal(modalTpl(t(r.manual? 'Modifier la saisie manuelle' : 'Ajouter manuellement')+' — '+esc(r.track), `<p class="small muted" style="margin-top:0">${t('Colis traité hors ERP : ses produits et prix d\'achat restent dans ce paiement Anderson. Aucune commande n\'est créée.')}</p>
+    <div class="grid2"><div class="field"><label>${t('N° de suivi')}<input class="input" dir="ltr" value="${esc(r.track)}" readonly></label></div>
+      <div class="field"><label>${t('Paiement Anderson')}<input class="input" dir="ltr" value="#${esc(d.ext)}" readonly></label></div>
+      ${inp('ref','Référence ERP (facultatif)','dir="ltr"')}${inp('name','Client (facultatif)')}
+      <div class="field"><label>${t('Fournisseur (produits hors catalogue)')}<select class="select" data-ch="andManS">${SUPPLIERS.map(s=>`<option value="${s.id}" ${s.id===M.sid?'selected':''}>${esc(s.name)}</option>`).join('')}</select></label></div>
+      ${inp('note','Notes (facultatif)')}</div>
+    <datalist id="andManP">${PRODUCTS.filter(p=>p.status!=='corbeille').map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Produit')}</th><th class="r">${t('Quantité')}</th><th class="r">${t('Prix d\'achat')}</th><th class="r">${t('Coût')}</th><th></th></tr></thead><tbody>
+    ${M.L.map((l,j)=>`<tr><td><input class="input" list="andManP" value="${esc(l.name)}" data-in="andManL" data-j="${j}" data-k="name" placeholder="${t('Produit du catalogue ou nom libre')}" aria-label="${t('Produit')}"><div class="xs muted">${l.pid? t('catalogue ERP')+' · '+esc(supName(supOf(l.pid))) : t('hors catalogue')}</div></td>
+      <td class="r"><input class="input num" type="number" min="1" step="1" value="${l.q}" data-in="andManL" data-j="${j}" data-k="q" style="width:80px" aria-label="${t('Quantité')}"></td>
+      <td class="r"><input class="input num" type="number" min="0" step="any" value="${l.cost}" data-in="andManL" data-j="${j}" data-k="cost" style="width:110px" aria-label="${t('Prix d\'achat')}"></td>
+      <td class="r num" id="andManT${j}">${dzd((+l.q||0)*(+l.cost||0))}</td><td>${M.L.length>1? `<button class="btn sm ghost" data-a="andManDel" data-j="${j}" aria-label="${t('Retirer')}">✕</button>` : ''}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="3"><button class="btn sm" data-a="andManAdd">+ ${t('Ajouter un produit')}</button></td><td class="r num"><b id="andManTot">${dzd(andManTot(M))}</b></td><td></td></tr></tfoot></table></div>
+    ${r.manual? `<p class="xs muted">${t('Créé par')} ${esc(r.manual.by)} · ${fDT(r.manual.at)}${r.manual.upd? ' · '+t('modifié par')+' '+esc(r.manual.updBy)+' · '+fDT(r.manual.upd) : ''}</p>` : ''}`,
+    `<button class="btn" data-a="closeModal">${t('Annuler')}</button><button class="btn primary" data-a="andManSave">${ic('check','sm')} ${t('Enregistrer')}</button>`, true));
+}
+IN.andManF = IN.andManL = ()=>{ const M=S.ui.and.man; if(andManRead()) return andManModal();
+  M.L.forEach((l,j)=>{ const e=document.getElementById('andManT'+j); if(e) e.textContent=dzd((+l.q||0)*(+l.cost||0)); });
+  const e=document.getElementById('andManTot'); if(e) e.textContent=dzd(andManTot(M)); };
+CH.andManS = el=>{ S.ui.and.man.sid=+el.value; };
+A.andManAdd = ()=>{ andManRead(); S.ui.and.man.L.push({pid:null, name:'', q:1, cost:0}); andManModal(); };
+A.andManDel = el=>{ andManRead(); S.ui.and.man.L.splice(+el.dataset.j,1); andManModal(); };
+A.andManSave = ()=>{ const M=S.ui.and.man, d=M && ANDERSON.find(x=>x.id===M.d), r=d && d.rows[M.i]; if(!r) return; andManRead();
+  const why=andManBlock(d, M.i); if(why){ toast(why,'bad'); return; }
+  const L=M.L.map(l=>({pid:l.pid||null, name:String(l.name||'').trim(), q:Math.floor(+l.q||0), cost:Math.round((+l.cost||0)*100)/100})).filter(l=>l.name || l.q>1 || l.cost);
+  if(!L.length){ toast(t('Indiquez au moins un produit'),'bad'); return; }
+  if(L.some(l=>!l.name || !(l.q>0) || !(l.cost>0))){ toast(t('Chaque produit : nom, quantité (1 ou plus) et prix d\'achat'),'bad'); return; }
+  const lines=L.map(l=>({pid:l.pid, name:l.pid? andProd(l.pid) : l.name, q:l.q, cost:l.cost, total:l.q*l.cost, sid:l.pid? supOf(l.pid) : M.sid}));
+  const now=Date.now(), old=r.st==='manual'? {at:r.manual.upd||r.manual.at, by:r.manual.updBy||r.manual.by, ref:r.manual.ref, name:r.manual.name, note:r.manual.note, sid:r.manual.sid, lines:r.lines, cost:r.cost} : null;
+  r.manual={at:old? r.manual.at : now, by:old? r.manual.by : me().name, ref:String(M.ref||'').trim(), name:String(M.name||'').trim(), note:String(M.note||'').trim(), sid:M.sid,
+    ...(old? {upd:now, updBy:me().name} : {}), hist:old? [...(r.manual.hist||[]), old] : []}; // versions précédentes gardées
+  Object.assign(r, {st:'manual', lines, cost:lines.reduce((s,l)=>s+l.total,0), at:now, note:r.manual.note}); delete r.pick; delete r.nocost; delete r.cand;
+  const what=lines.map(l=>l.q+'× '+l.name+' @'+l.cost).join(', ');
+  d.audit.push({at:now, by:me().name, action:old? 'Saisie manuelle modifiée' : 'Colis ajouté manuellement', note:r.track+' · '+(old? dzd(old.cost)+' → ' : '')+dzd(r.cost)+' · '+what});
+  log(old? 'Saisie manuelle modifiée' : 'Colis ajouté manuellement', d.id, r.track+' · '+dzd(r.cost));
+  S.ui.and.man=null; closeModal(); toast(t('Colis enregistré')+' : '+dzd(r.cost),'ok'); render(); };
+
+/* ---------- relevé de règlement fournisseur : PDF (impression A4 du navigateur) et classeur Excel ---------- */
+// colis payables du paiement (ERP + manuels), lignes du fournisseur sid (tous si sid absent)
+const andStmtRows = (d, sid) => d.rows.filter(r=>AND_PAYABLE.includes(r.st)).map(r=>({r, o:ORDERS.find(x=>x.id===r.orderId), L:(r.lines||[]).filter(l=>sid==null || l.sid===sid)})).filter(x=>x.L.length);
+const andSupState = (c, sid) => (c.paidBy[sid]||0)+0.5>=(c.sup[sid]||0)? 'Payé' : c.paidBy[sid]>0? 'Partiellement payé' : 'À payer';
+function andStmtHtml(d, sid){
+  const c=andCalc(d), co=docCo(), P=andStmtRows(d, sid), mono=s=>`<span style="font-variant-numeric:tabular-nums">${s}</span>`, sum=f=>P.reduce((s,x)=>s+x.L.reduce((a,l)=>a+f(l),0),0);
+  const adj=(d.adj||[]).filter(a=>a.sid===sid).reduce((s,a)=>s+a.amount,0), total=c.sup[sid]||0, paid=c.paidBy[sid]||0, due=total-paid, nErp=P.filter(x=>andSrc(x.r)==='ERP').length;
+  const head=`<div class="doc-head"><div><img src="assets/brand/logo.png" alt="${esc(co.name)}" class="doc-logo"><div class="doc-co"><b>${esc(co.name)}</b><br>${esc(co.address)}<br>${esc(co.phone)}</div></div>
+    <div class="doc-title"><h1 style="color:${esc(co.color)};font-size:19px">RELEVÉ DE RÈGLEMENT FOURNISSEUR</h1><table><tr><td>Paiement Anderson</td><td><b>#${esc(d.ext)}</b></td></tr><tr><td>Date du paiement</td><td>${esc(d.day)}</td></tr><tr><td>Fournisseur</td><td><b>${esc(supName(sid))}</b></td></tr><tr><td>Édité le</td><td>${new Date().toLocaleDateString('fr-DZ')}</td></tr></table></div></div>`;
+  const table=`<table class="doc-tbl and-st"><thead style="background:${esc(co.color)}"><tr><th>N° de suivi</th><th>Réf. ERP</th><th>Client</th><th>Source</th><th>Produit</th><th class="r">Qté</th><th class="r">Prix d'achat</th><th class="r">Coût</th></tr></thead><tbody>
+    ${P.map(({r,o,L})=>L.map((l,k)=>`<tr class="${k?'':'and-p'}">${k?'':`<td rowspan="${L.length}" dir="ltr"><b>${esc(r.track)}</b></td><td rowspan="${L.length}">${esc(andRefOf(r,o)||'—')}</td><td rowspan="${L.length}">${esc(andCliOf(r,o)||'—')}</td><td rowspan="${L.length}">${andSrc(r)}</td>`}<td>${esc(l.name)}</td><td class="r">${mono(l.q)}</td><td class="r">${mono(dzd(l.cost))}</td><td class="r">${mono(dzd(l.total))}</td></tr>`).join('')).join('') || '<tr><td colspan="8">Aucun colis payable pour ce fournisseur.</td></tr>'}</tbody></table>`;
+  const tot=`<div class="doc-parties"><div class="doc-box"><small>Colis</small>Colis réglés dans ce relevé : <b>${P.length}</b><br>dont rapprochés ERP : <b>${nErp}</b> · ajoutés manuellement : <b>${P.length-nErp}</b><br>Produits (quantité totale) : <b>${sum(l=>l.q)}</b></div>
+    <div class="doc-tot" style="margin:0"><table style="width:100%"><tr><td>Coût des produits</td><td class="r">${mono(dzd(sum(l=>l.total)))}</td></tr>${adj? `<tr><td>Ajustements</td><td class="r">${mono(dzd(adj))}</td></tr>` : ''}<tr><td><b>Total coût fournisseur</b></td><td class="r"><b>${mono(dzd(total))}</b></td></tr><tr><td>Déjà payé au fournisseur</td><td class="r">${mono('− '+dzd(paid))}</td></tr>
+    <tr class="grand" style="background:${esc(co.color)}"><td>RESTE À PAYER AU FOURNISSEUR</td><td class="r">${mono(dzd(due))}</td></tr></table></div></div>`;
+  return `<div class="doc-sheet">${head}${table}${tot}<div class="doc-box" contenteditable="true" style="min-height:60px"><small>Notes</small></div><div class="doc-sign"><div><small>${esc(co.name)} — cachet et signature</small></div><div><small>Fournisseur — reçu et approuvé</small></div></div><div class="doc-foot">${esc(co.footer)}</div></div>`;
+}
+A.andStmt = el=>{ const d=ANDERSON.find(x=>x.id===el.dataset.d); if(!d) return; const c=andCalc(d), sids=Object.keys(c.sup).map(Number);
+  if(!sids.length){ toast(t('Aucun colis payable dans ce paiement'),'bad'); return; }
+  const sid=sids.includes(+el.dataset.s)? +el.dataset.s : sids[0];
+  openModal(modalTpl(t('Relevé de règlement fournisseur')+' — #'+esc(d.ext), `<div class="doc-wrap"><div id="docArea" class="doc-area">${andStmtHtml(d, sid)}</div></div>`,
+    `${sids.length>1? `<select class="select" data-ch="andStmtS" data-d="${d.id}" aria-label="${t('Fournisseur')}" style="width:auto">${sids.map(s=>`<option value="${s}" ${s===sid?'selected':''}>${esc(supName(s))}</option>`).join('')}</select>` : ''}<span class="small muted grow">${t('Dans la fenêtre d\'impression, choisissez « Enregistrer au format PDF ».')}</span><button class="btn" data-a="closeModal">${t('Fermer')}</button><button class="btn primary" data-a="andStmtPrint" data-v="${esc('releve-fournisseur-'+d.ext+'-'+supName(sid))}">${ic('download','sm')} ${t('Télécharger PDF')}</button>`));
+  document.querySelector('.modal').classList.add('doc-modal'); };
+CH.andStmtS = el=>A.andStmt({dataset:{d:el.dataset.d, s:el.value}});
+A.andStmtPrint = el=>{ const title=document.title; document.title=el.dataset.v; document.body.classList.add('printing-doc'); window.print(); document.body.classList.remove('printing-doc'); document.title=title; };
+
+// .xlsx écrit sans bibliothèque : zip sans compression (méthode 0) de quelques fichiers XML
+function andZip(files){
+  const enc=new TextEncoder(), T=[...Array(256)].map((_,n)=>{ for(let k=0;k<8;k++) n=n&1? 0xEDB88320^(n>>>1) : n>>>1; return n>>>0; });
+  const crc=b=>{ let c=~0; for(const x of b) c=T[(c^x)&255]^(c>>>8); return ~c>>>0; }, parts=[], cen=[]; let off=0;
+  Object.entries(files).forEach(([name, txt])=>{ const nm=enc.encode(name), data=enc.encode(txt), c=crc(data), h=new DataView(new ArrayBuffer(30)), e=new DataView(new ArrayBuffer(46));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x800,true); h.setUint16(12,33,true); h.setUint32(14,c,true); h.setUint32(18,data.length,true); h.setUint32(22,data.length,true); h.setUint16(26,nm.length,true);
+    e.setUint32(0,0x02014b50,true); e.setUint16(4,20,true); e.setUint16(6,20,true); e.setUint16(8,0x800,true); e.setUint16(14,33,true); e.setUint32(16,c,true); e.setUint32(20,data.length,true); e.setUint32(24,data.length,true); e.setUint16(28,nm.length,true); e.setUint32(42,off,true);
+    parts.push(new Uint8Array(h.buffer), nm, data); cen.push(new Uint8Array(e.buffer), nm); off+=30+nm.length+data.length; });
+  const size=cen.reduce((s,b)=>s+b.length,0), end=new DataView(new ArrayBuffer(22)), n=Object.keys(files).length;
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,n,true); end.setUint16(10,n,true); end.setUint32(12,size,true); end.setUint32(16,off,true);
+  const all=[...parts, ...cen, new Uint8Array(end.buffer)], out=new Uint8Array(all.reduce((s,b)=>s+b.length,0)); let p=0; all.forEach(b=>{ out.set(b,p); p+=b.length; });
+  return out;
+}
+const andX = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+const andCol = n => n<26? String.fromCharCode(65+n) : andCol(Math.floor(n/26)-1)+String.fromCharCode(65+n%26);
+// cellule = nombre, texte ou {v, f (formule), s (style)} ; styles : 1 en-tête, 2 montant, 3 total montant, 4 total texte, 5 total quantité, 6 titre
+function andSheetXml(rows, o){
+  const cell=(x,r,c)=>{ if(x==null || x==='') return ''; const v=typeof x==='object'? x : {v:x}, ref=andCol(c)+(r+1), s=v.s? ` s="${v.s}"` : '';
+    return v.f!=null? `<c r="${ref}"${s}><f>${andX(v.f)}</f><v>${+v.v||0}</v></c>` : typeof v.v==='number'? `<c r="${ref}"${s}><v>${v.v}</v></c>` : `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${andX(v.v)}</t></is></c>`; };
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${o.freeze? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${o.freeze}" topLeftCell="A${o.freeze+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` : ''}<cols>${o.cols.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((R,r)=>`<row r="${r+1}">${R.map((x,c)=>cell(x,r,c)).join('')}</row>`).join('')}</sheetData>${o.filter? `<autoFilter ref="${o.filter}"/>` : ''}</worksheet>`;
+}
+function andXlsxBuild(d){
+  const c=andCalc(d), P=andStmtRows(d), L=P.flatMap(({r,o,L})=>L.map(l=>({r,o,l}))), last=Math.max(2, L.length+1), DT="'Détail produits'!";
+  const det=[['Paiement','N° de suivi','Référence ERP','Client','Source','Fournisseur','Produit','Quantité','Prix d\'achat','Coût total','Statut règlement'].map(v=>({v, s:1})),
+    ...L.map(({r,o,l},i)=>['#'+d.ext, r.track, andRefOf(r,o), andCliOf(r,o), andSrc(r), supName(l.sid), l.name, l.q, {v:l.cost, s:2}, {f:`H${i+2}*I${i+2}`, v:l.total, s:2}, andSupState(c, l.sid)]),
+    [], ['','','','','','',{v:'TOTAL', s:4}, {f:`SUBTOTAL(109,H2:H${last})`, v:L.reduce((s,x)=>s+x.l.q,0), s:5}, '', {f:`SUBTOTAL(109,J2:J${last})`, v:c.erp+c.man, s:3}]];
+  const sf=src=>`SUMIFS(${DT}J2:J${last},${DT}E2:E${last},"${src}")`, m=(v,s)=>({v, s:s||2});
+  const sum=[[{v:'Relevé de règlement fournisseur — '+docCo().name, s:6}], [], ['Paiement Anderson','#'+d.ext], ['Date du paiement', d.day], ['Fichier importé', (d.file||{}).name||''], ['Édité le', new Date().toISOString().slice(0,10)], [],
+    ['Total encaissements', m(c.montant)], ['Frais Anderson', m(c.fee)], ['Net recouvert', m(c.net)],                                  // lignes 8–10
+    ['Coût fournisseur — colis ERP', {f:sf('ERP'), v:c.erp, s:2}], ['Coût fournisseur — colis ajoutés manuellement', {f:sf('MANUAL'), v:c.man, s:2}], ['Ajustements', m(c.adj)], // 11–13
+    [{v:'Total coût fournisseur', s:4}, {f:'B11+B12+B13', v:c.cost, s:3}], ['Déjà payé au fournisseur', m(c.paid)], [{v:'Reste à payer au fournisseur', s:4}, {f:'B14-B15', v:c.due, s:3}], // 14–16
+    [{v:'Trésorerie restante (Net − coût fournisseur)', s:4}, {f:'B10-B14', v:c.cash, s:3}], [],                                          // 17
+    ['Colis dans le paiement', d.rows.length], ['Colis payables rapprochés ERP', P.filter(x=>andSrc(x.r)==='ERP').length], ['Colis ajoutés manuellement', P.filter(x=>andSrc(x.r)==='MANUAL').length],
+    ...Object.keys(c.sup).map(Number).map(s=>['Reste à payer — '+supName(s), m((c.sup[s]||0)-(c.paidBy[s]||0))])];
+  const ns='xmlns="http://schemas.openxmlformats.org/', X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  return andZip({
+    '[Content_Types].xml':`${X}<Types ${ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    '_rels/.rels':`${X}<Relationships ${ns}package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml':`${X}<workbook ${ns}spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Résumé" sheetId="1" r:id="rId1"/><sheet name="Détail produits" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">${andX(DT)}$A$1:$K$${last}</definedName></definedNames><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`,
+    'xl/_rels/workbook.xml.rels':`${X}<Relationships ${ns}package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    'xl/styles.xml':`${X}<styleSheet ${ns}spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0 &quot;DA&quot;"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFD6400"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF1E6"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="3" fontId="1" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+    'xl/worksheets/sheet1.xml':andSheetXml(sum, {cols:[46,20]}),
+    'xl/worksheets/sheet2.xml':andSheetXml(det, {cols:[11,24,14,22,10,20,34,10,14,14,18], freeze:1, filter:'A1:K'+last})});
+}
+A.andXls = el=>{ const d=ANDERSON.find(x=>x.id===el.dataset.d); if(!d) return;
+  const name='releve-fournisseur-anderson-'+d.ext+'.xlsx', u=URL.createObjectURL(new Blob([andXlsxBuild(d)], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})), a=document.createElement('a');
+  a.href=u; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),2000); toast(t('Fichier exporté')+' : '+name,'ok'); };
 
 /* ---------- vues ---------- */
 const andSt = d => d.status==='cancelled'? `<span class="badge">${t('Import abandonné')}</span>` : d.status==='void'? andBadge(AND_PAY,'void') : (c=>
@@ -431,7 +581,8 @@ const andLinesHtml = L => (L||[]).map(l=>`<div class="xs">${l.q}× ${esc(l.name)
 function andActs(d, i, st){
   const a=`data-d="${esc(d||'')}" data-i="${i}"`;
   if(st==='review') return (d? `<button class="btn sm" data-a="andRefresh" data-d="${esc(d)}">${t('Recalculer')}</button> ` : '')+`<button class="btn sm ghost" data-a="andNoCost" ${a}>${t('Sans coût')}</button>`;
-  if(st==='unmatched' || st==='conflict' || st==='alloc') return `<button class="btn sm" data-a="andAlloc" ${a}>${t(st==='alloc'?'Saisir le contenu':'Rattacher')}</button> <button class="btn sm ghost" data-a="andNoCost" ${a}>${t('Sans coût')}</button>`;
+  if(st==='unmatched' || st==='conflict' || st==='alloc') return (st==='unmatched' && d? `<button class="btn sm primary" data-a="andMan" ${a}>${t('Ajouter manuellement')}</button> ` : '')+`<button class="btn sm" data-a="andAlloc" ${a}>${t(st==='alloc'?'Saisir le contenu':'Rattacher')}</button> <button class="btn sm ghost" data-a="andNoCost" ${a}>${t('Sans coût')}</button>`;
+  if(st==='manual' && d) return (D=>andLocked(D, D.rows[i]))(ANDERSON.find(x=>x.id===d))? `<span class="xs muted">${t('Règlement commencé : correction par ajustement')}</span>` : `<button class="btn sm" data-a="andMan" ${a}>${ic('edit','sm')} ${t('Modifier')}</button>`;
   if(st==='noprice') return d? `<button class="btn sm" data-a="andRefresh" data-d="${esc(d)}">${t('Recalculer')}</button>` : `<span class="xs muted">${t('Renseignez le prix d\'achat du produit')}</span>`;
   return '';
 }
@@ -496,16 +647,16 @@ function andImportHtml(){
 function andDetail(d){
   const c=andCalc(d), sids=[...new Set([...Object.keys(c.sup), ...Object.keys(c.paidBy)].map(Number))];
   const kp=`<div class="kpis">${kpi(t('Date'), esc(d.day), t('importé le')+' '+fDate(d.importedAt)+' · '+esc(d.by||''))}${kpi(t('Total encaissements'), dzd(c.montant))}${kpi(t('Frais Anderson'), dzd(c.fee), t('livraison')+' '+dzd(c.liv)+' · '+t('autres')+' '+dzd(c.extra))}${kpi(t('Net recouvert'), dzd(c.net), d.head.net!=null? t('document')+' : '+dzd(d.head.net) : '')}${kpi(t('Colis livrés'), c.delivered, c.settledN+' '+t('réglés'))}
-    ${kpi(t('Coût fournisseur'), dzd(c.cost))}${kpi(t('Payé au fournisseur'), dzd(c.paid))}${kpi(t('Reste à payer'), dzd(c.due), '', 'accent')}${kpi(t('Marge brute'), dzd(c.margin))}${kpi(t('Trésorerie restante'), dzd(c.cash), t('hors publicité et charges'))}</div>`;
+    ${kpi(t('Coût fournisseur'), dzd(c.cost), 'ERP '+dzd(c.erp)+' · '+t('manuel')+' '+dzd(c.man)+(c.adj? ' · '+t('ajust.')+' '+dzd(c.adj) : ''))}${kpi(t('Payé au fournisseur'), dzd(c.paid))}${kpi(t('Reste à payer'), dzd(c.due), '', 'accent')}${kpi(t('Marge brute'), dzd(c.margin))}${kpi(t('Trésorerie restante'), dzd(c.cash), t('hors publicité et charges'))}</div>`;
   const settle=`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('Fournisseur')}</th><th class="r">${t('Coût fournisseur')}</th><th class="r">${t('Payé')}</th><th class="r">${t('Reste')}</th><th></th></tr></thead><tbody>${sids.map(s=>{ const due=(c.sup[s]||0)-(c.paidBy[s]||0); return `<tr><td><b>${esc(supName(s))}</b></td><td class="r num">${dzd(c.sup[s]||0)}</td><td class="r num">${dzd(c.paidBy[s]||0)}</td><td class="r num"><b>${dzd(due)}</b></td><td>${d.status==='confirmed' && due>0.5? `<button class="btn sm green" data-a="andPay" data-d="${d.id}" data-s="${s}">${t('Enregistrer un paiement')}</button>` : due<-0.5? `<span class="badge amber">${t('Trop payé')}</span>` : ''}</td></tr>`; }).join('') || emptyRow(5,'Aucun coût fournisseur')}</tbody></table></div>
     ${c.pays.length? `<div class="card-b"><b class="small">${t('Paiements enregistrés')}</b>${c.pays.map(p=>`<div class="small">${esc(p.id)} · ${fDate(p.at)} · ${esc(supName(p.supplierId))} · <b>${dzd(p.amount)}</b> · ${t(p.mode)}${p.ref? ' · '+esc(p.ref) : ''}${p.note? ' · '+esc(p.note) : ''}${p.confirmedAt? ` <span class="badge green">${t('Reçu confirmé')}</span>` : ''}</div>`).join('')}</div>` : ''}
     ${(d.adj||[]).length? `<div class="card-b"><b class="small">${t('Ajustements')}</b>${d.adj.map(a=>`<div class="small">${fDT(a.at)} · ${esc(a.by)} · ${esc(supName(a.sid))} · <b>${dzd(a.amount)}</b> · ${esc(a.reason)}</div>`).join('')}</div>` : ''}`;
   const rows=`<div class="tbl-wrap" style="max-height:620px"><table class="tbl"><thead><tr><th>${t('Tracking')}</th><th>${t('Référence Anderson')}</th><th>${t('Commande d\'origine')}</th><th class="r">${t('Montant')}</th><th class="r">${t('Net')}</th><th>${t('Produits du colis')}</th><th class="r">${t('Coût fournisseur')}</th><th>${t('Statut')}</th><th></th></tr></thead><tbody>
-    ${d.rows.map((r,i)=>{ const o=ORDERS.find(x=>x.id===r.orderId); return `<tr><td dir="ltr" class="small"><b>${esc(r.track)}</b></td><td class="small">${esc(r.ref||'—')}</td><td class="small">${o? `<a href="#/erp/suivi?open=${o.id}">${esc(o.ref)}</a>` : '—'}</td><td class="r num">${nf(r.montant||0)}</td><td class="r num">${nf(r.net||0)}</td><td>${andLinesHtml(r.lines)}</td><td class="r num">${r.lines? `<b class="${r.st==='ok'? '' : 'muted'}">${dzd(andRowCost(r))}</b>` : '—'}</td>
-      <td>${andBadge(AND_ST, r.st)}${r.note? `<div class="xs muted">${esc(r.note)}</div>` : ''}${r.lines && r.at? `<div class="xs muted">${t('prix figés le')} ${fDate(r.at)}</div>` : ''}</td><td>${d.status==='confirmed'? andActs(d.id, i, r.st) : ''}</td></tr>`; }).join('')}</tbody>
+    ${d.rows.map((r,i)=>{ const o=ORDERS.find(x=>x.id===r.orderId); return `<tr><td dir="ltr" class="small"><b>${esc(r.track)}</b></td><td class="small">${esc(r.ref||'—')}</td><td class="small">${o? `<a href="#/erp/suivi?open=${o.id}">${esc(o.ref)}</a>` : '—'}</td><td class="r num">${nf(r.montant||0)}</td><td class="r num">${nf(r.net||0)}</td><td>${andLinesHtml(r.lines)}</td><td class="r num">${r.lines? `<b class="${AND_PAYABLE.includes(r.st)? '' : 'muted'}">${dzd(andRowCost(r))}</b>` : '—'}</td>
+      <td>${andBadge(AND_ST, r.st)}${r.note? `<div class="xs muted">${esc(r.note)}</div>` : ''}${r.manual? `<div class="xs muted">${esc(r.manual.by)} · ${fDT(r.manual.at)}${r.manual.upd? ' · '+t('modifié le')+' '+fDT(r.manual.upd) : ''}</div>` : r.lines && r.at? `<div class="xs muted">${t('prix figés le')} ${fDate(r.at)}</div>` : ''}</td><td>${d.status==='confirmed'? andActs(d.id, i, r.st) : ''}</td></tr>`; }).join('')}</tbody>
     <tfoot class="and-foot"><tr><td colspan="3"><b>${t('Total')}</b> <span class="xs muted">${d.rows.filter(r=>r.lines).length}/${d.rows.length} ${t('colis avec produits')}</span></td><td class="r num"><b>${nf(c.montant)}</b></td><td class="r num"><b>${nf(c.net)}</b></td><td></td><td class="r num"><b>${dzd(d.rows.reduce((s,r)=>s+andRowCost(r),0))}</b></td>
-      <td colspan="2" class="xs">${t('à payer')} <b>${dzd(d.rows.filter(r=>r.st==='ok').reduce((s,r)=>s+andRowCost(r),0))}</b>${d.rows.some(r=>r.st==='paidOld')? ` · ${t('déjà réglé (ancien règlement)')} <b>${dzd(d.rows.filter(r=>r.st==='paidOld').reduce((s,r)=>s+andRowCost(r),0))}</b>` : ''}</td></tr></tfoot></table></div>`;
-  const acts=d.status==='confirmed'? `<button class="btn sm" data-a="andRefresh" data-d="${d.id}">${ic('refresh','sm')} ${t('Recalculer les lignes à résoudre')}</button><button class="btn sm" data-a="andAdj" data-d="${d.id}">${t('Ajustement')}</button><button class="btn sm" data-a="andCsv" data-d="${d.id}">${ic('download','sm')} CSV</button><button class="btn sm ghost" data-a="andVoid" data-d="${d.id}">${t('Annuler l\'import')}</button>`
+      <td colspan="2" class="xs">ERP <b>${dzd(c.erp)}</b> · ${t('manuel')} <b>${dzd(c.man)}</b> (${c.manN})${d.rows.some(r=>r.st==='paidOld')? ` · ${t('déjà réglé (ancien règlement)')} <b>${dzd(d.rows.filter(r=>r.st==='paidOld').reduce((s,r)=>s+andRowCost(r),0))}</b>` : ''}</td></tr></tfoot></table></div>`;
+  const acts=d.status==='confirmed'? `<button class="btn sm" data-a="andRefresh" data-d="${d.id}">${ic('refresh','sm')} ${t('Recalculer les lignes à résoudre')}</button><button class="btn sm" data-a="andAdj" data-d="${d.id}">${t('Ajustement')}</button><button class="btn sm primary" data-a="andStmt" data-d="${d.id}">${ic('download','sm')} ${t('Télécharger PDF')}</button><button class="btn sm green" data-a="andXls" data-d="${d.id}">${ic('download','sm')} ${t('Exporter Excel')}</button><button class="btn sm" data-a="andCsv" data-d="${d.id}">${ic('download','sm')} CSV</button><button class="btn sm ghost" data-a="andVoid" data-d="${d.id}">${t('Annuler l\'import')}</button>`
     : `<button class="btn sm" data-a="andCsv" data-d="${d.id}">${ic('download','sm')} CSV</button>`;
   return `${card(t('Paiement')+' #'+esc(d.ext), `<div class="card-b">${andSt(d)}${d.status==='void'? ` <span class="small muted">${fDT(d.voidedAt)} · ${esc(d.voidBy||'')} · ${esc(d.voidReason||'')}</span>` : ''}${(d.warn||[]).map(w=>`<div class="small down">✗ ${esc(w)}</div>`).join('')}</div><div class="card-b" style="padding-top:0">${kp}</div>`, acts)}
     ${card(t('Règlement fournisseur'), settle)}
@@ -578,3 +729,6 @@ Object.assign(EN, {'colis avec produits':'parcels with products', 'à payer':'to
   'Rapproché':'Matched', 'Non rapproché':'Unmatched', 'Partiellement rapproché':'Partially matched', 'Rapprochement requis':'Reconciliation required', 'Importé':'Imported', 'Import abandonné':'Import cancelled',
   'Réglé — à payer':'Settled', 'Partiellement payé':'Partially paid', 'Payé':'Paid', 'Confirmer l\'import':'Confirm import', 'Annuler l\'import':'Cancel import', 'Enregistrer un paiement':'Record a payment',
   'Contenu du colis à saisir':'Parcel contents needed', 'Conflit référence / suivi':'Reference / tracking conflict', 'Prix d\'achat manquant':'Missing purchase price', 'Déjà dans un autre paiement':'Already in another payment'});
+// colis ajoutés manuellement et relevé fournisseur
+Object.assign(AR, {"Modifier la saisie manuelle":"تعديل الإدخال اليدوي", "Ajouté manuellement":"أُضيف يدوياً", "Ajouter manuellement":"إضافة يدوية", "Paiement non confirmé":"الدفعة غير مؤكدة", "n° de suivi absent":"رقم التتبع غير موجود", "Règlement fournisseur déjà commencé : la correction passe par un ajustement":"بدأت تسوية المورّد: التصحيح يكون بتعديل", "Seul un colis « Non rapproché » peut être ajouté manuellement":"لا يُضاف يدوياً إلا طرد « غير مطابق »", "Colis sans encaissement (retour ?) : pas de coût fournisseur":"طرد بلا مبلغ محصّل (مرتجع؟): لا تكلفة مورّد", "Ce n° de suivi existe dans la commande":"رقم التتبع موجود في الطلب", "utilisez « Rattacher »":"استعمل « ربط »", "Ce n° de suivi est déjà dans le paiement":"رقم التتبع موجود في الدفعة", "Ce n° de suivi est déjà saisi dans ce paiement":"رقم التتبع مُدخل مسبقاً في هذه الدفعة", "Colis traité hors ERP : ses produits et prix d'achat restent dans ce paiement Anderson. Aucune commande n'est créée.":"طرد عولج خارج الـERP: منتجاته وأسعار شرائها تبقى في دفعة أندرسون هذه. لا يُنشأ أي طلب.", "Référence ERP (facultatif)":"مرجع الـERP (اختياري)", "Client (facultatif)":"الزبون (اختياري)", "Fournisseur (produits hors catalogue)":"المورّد (منتجات خارج الكتالوج)", "Produit du catalogue ou nom libre":"منتج من الكتالوج أو اسم حر", "catalogue ERP":"كتالوج الـERP", "hors catalogue":"خارج الكتالوج", "Créé par":"أنشأه", "modifié par":"عدّله", "Indiquez au moins un produit":"أدخل منتجاً واحداً على الأقل", "Chaque produit : nom, quantité (1 ou plus) et prix d'achat":"لكل منتج: الاسم والكمية (1 أو أكثر) وسعر الشراء", "Colis enregistré":"تم حفظ الطرد", "Aucun colis payable dans ce paiement":"لا يوجد طرد مستحق الدفع في هذه الدفعة", "Relevé de règlement fournisseur":"كشف تسوية المورّد", "Dans la fenêtre d'impression, choisissez « Enregistrer au format PDF ».":"في نافذة الطباعة اختر « حفظ بصيغة PDF ».", "Télécharger PDF":"تحميل PDF", "Exporter Excel":"تصدير Excel", "Règlement commencé : correction par ajustement":"بدأت التسوية: التصحيح بتعديل", "manuel":"يدوي", "ajust.":"تعديل", "modifié le":"عُدّل في", "Coût":"التكلفة", "N° de suivi":"رقم التتبع"});
+Object.assign(EN, {"Modifier la saisie manuelle":"Edit manual entry", "Ajouté manuellement":"Added manually", "Ajouter manuellement":"Add manually", "Paiement non confirmé":"Payment not confirmed", "n° de suivi absent":"tracking number missing", "Règlement fournisseur déjà commencé : la correction passe par un ajustement":"Supplier settlement already started: correct it with an adjustment", "Seul un colis « Non rapproché » peut être ajouté manuellement":"Only an unmatched parcel can be added manually", "Colis sans encaissement (retour ?) : pas de coût fournisseur":"Parcel with no collection (return?): no supplier cost", "Ce n° de suivi existe dans la commande":"This tracking number belongs to order", "utilisez « Rattacher »":"use “Link”", "Ce n° de suivi est déjà dans le paiement":"This tracking number is already in payment", "Ce n° de suivi est déjà saisi dans ce paiement":"This tracking number is already entered in this payment", "Colis traité hors ERP : ses produits et prix d'achat restent dans ce paiement Anderson. Aucune commande n'est créée.":"Parcel handled outside the ERP: its products and purchase prices stay in this Anderson payment. No order is created.", "Référence ERP (facultatif)":"ERP reference (optional)", "Client (facultatif)":"Customer (optional)", "Fournisseur (produits hors catalogue)":"Supplier (products not in catalog)", "Produit du catalogue ou nom libre":"Catalog product or free name", "catalogue ERP":"ERP catalog", "hors catalogue":"not in catalog", "Créé par":"Created by", "modifié par":"modified by", "Indiquez au moins un produit":"Enter at least one product", "Chaque produit : nom, quantité (1 ou plus) et prix d'achat":"Each product: name, quantity (1 or more) and purchase price", "Colis enregistré":"Parcel saved", "Aucun colis payable dans ce paiement":"No payable parcel in this payment", "Relevé de règlement fournisseur":"Supplier settlement statement", "Dans la fenêtre d'impression, choisissez « Enregistrer au format PDF ».":"In the print window, choose “Save as PDF”.", "Télécharger PDF":"Download PDF", "Exporter Excel":"Export Excel", "Règlement commencé : correction par ajustement":"Settlement started: correct with an adjustment", "manuel":"manual", "ajust.":"adj.", "modifié le":"modified on", "Coût":"Cost", "N° de suivi":"Tracking number"});
