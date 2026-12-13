@@ -207,6 +207,9 @@ function carrier_send(array $in): array {
 	if (!empty($o['tracking'])) {
 		fail(409, 'Ce colis a déjà un numéro de suivi.');
 	}
+	if (($o['status'] ?? '') === 'merged') { // regroupée : ses produits partent dans la commande principale
+		fail(409, 'Commande regroupée : envoyez la commande principale.');
+	}
 	$slug = (string) ($o['carrier'] ?? '');
 	[$car, $cat, $acc] = carrier_ctx($slug);
 	$c = rec_data('customers', (string) $o['customerId']) ?? fail(422, 'Client introuvable.');

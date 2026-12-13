@@ -24,6 +24,7 @@ Color hex(String h) {
 
 // ---------- statuts ----------
 const kStatus = <String, (String, String)>{
+  'merged': ('Regroupée', 'dark'), // regroupement des commandes (assets/consol.js)
   'new': ('Nouvelle', 'blue'), 'calling': ('En appel', 'violet'), 'unreach': ('Injoignable', 'amber'),
   'callback': ('Rappel programmé', 'kraft'), 'cancelled': ('Annulée', 'red'), 'toprep': ('À préparer', 'kraft'),
   'ready': ('Prête', 'green'), 'sent': ('Envoyée à DHD', 'blue'), 'picked': ('Ramassée', 'blue'), 'transit': ('En transit', 'blue'),

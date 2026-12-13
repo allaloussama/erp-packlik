@@ -88,7 +88,7 @@ function viewDocuments(){
   } else {
     const q=u.q.toLowerCase();
     const list = ORDERS.filter(o=>o.docs && o.docs[u.type]).filter(o=>!q || o.docs[u.type].no.toLowerCase().includes(q) || o.ref.toLowerCase().includes(q) || ((CBY[o.customerId]||{}).name||'').toLowerCase().includes(q)).sort((a,b)=>b.docs[u.type].at-a.docs[u.type].at);
-    const cand = ORDERS.filter(o=>!(o.docs&&o.docs[u.type]) && !['cancelled'].includes(o.status)).sort((a,b)=>b.created-a.created).slice(0,300);
+    const cand = ORDERS.filter(o=>!(o.docs&&o.docs[u.type]) && !['cancelled','merged'].includes(o.status)).sort((a,b)=>b.created-a.created).slice(0,300);
     inner = `<div class="filters-bar"><input class="input s" placeholder="${t('Rechercher n°, commande, client…')}" value="${esc(u.q)}" data-in="docsQ" aria-label="${t('Rechercher')}"><span class="grow"></span>
       <select class="select" id="docPick" aria-label="${t('Commande')}" style="max-width:320px"><option value="">${t('Choisir une commande…')}</option>${cand.map(o=>`<option value="${o.id}">${o.ref} · ${esc((CBY[o.customerId]||{}).name||'')} · ${dzd(orderTotal(o))}</option>`).join('')}</select>
       <button class="btn primary" data-a="docNew">${ic('plus','sm')} ${t('Créer')} ${t(DOC_TYPES[u.type].label).toLowerCase()}</button></div>

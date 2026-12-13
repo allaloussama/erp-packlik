@@ -2,6 +2,18 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 13 décembre 2026 — Regroupement des commandes (doublons, plusieurs commandes d'un même client)
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Un seul colis quand un client commande plusieurs fois | Après chaque synchronisation, les postes admin / manager / gérant regroupent les commandes non expédiées (Nouvelle, En attente, Rappel, À préparer, Prête ; sans suivi, sans versement) qui ont le même téléphone (05 / +213 / 00213 normalisés), la même wilaya, commune, adresse normalisée (accents, arabe, « Logts », « Bt »…) et type de livraison, un nom compatible, dans la fenêtre réglable (`SETTINGS.consolHours`, 24 h, 0 = désactivé). Commande « En appel » : attend la fin de l'appel | `csAuto`, `csMatch`, `csNorm`, `csPhone` |
+| Garder les commandes d'origine | Principale = la plus avancée (Prête > À préparer > autres), sinon la plus ancienne : elle garde son numéro (référence Anderson) et reçoit les produits ; les autres passent `merged` (« Regroupée », `mergedInto`, `mergePrev`) avec leur contenu intact. `o.consol.parts` = photo de chaque commande (n°, date, source, client, adresse, produits, remise, livraison, total) ; `o.consol.log` = regroupements / séparations (par qui, critères) | `csMerge`, `csSnap` |
+| Prix, remises, livraison, fournisseur | Même produit, même prix de vente et d'achat → quantités additionnées ; sinon ligne à part. Remises converties en montant (somme). Une seule livraison (règles existantes) ; découpage remis à zéro. Panier identique = doublon : rien n'est ajouté. Une commande `merged` n'a aucun statut de livraison : ni à régler au fournisseur, ni expédiable (refus aussi côté serveur `carrier_send`), ni facturable ; Anderson la met « À vérifier » | `csAdd`, `api/carriers.php`, `assets/anderson.js`, `assets/documents.js` |
+| Suggestions et confirmatrice | Même téléphone + autre adresse ou autre nom, ou autre téléphone + même adresse : suggestion (moyenne) ; nom semblable + même commune : faible. Écran d'appel et volet de la commande : regroupement en cours, autres commandes du client, « Confirmer le regroupement » / « Garder séparées », « Expédier à part », « Liste et total vérifiés ». Envoi bloqué tant que la liste regroupée n'est pas vérifiée (ou la commande confirmée) | `csWarn`, `preSendCheck` |
+| Annuler, statistiques | « Expédier à part » avant l'expédition (refusé si la principale a un suivi, ou si ses produits ont été retouchés : pas de double comptage) ; la paire n'est plus regroupée. Page « Regroupement des commandes » (admin, manager, gérant) : regroupements, suggestions, statistiques (commandes reçues, doublons détectés, automatiques, manuels, gardés séparés, colis évités, frais estimés d'après `dhdFeeOf`) | `csSplit`, `viewConsol`, `csStats` |
+
+Tests : `node tests/consol.js` (14 scénarios demandés). Non fait : écrans du regroupement dans l'application mobile (elle affiche seulement le statut « Regroupée »), `php tests/smoke.php` (PHP absent du poste).
+
 ## 13 décembre 2026 — Paiements Anderson : colis ajoutés à la main, relevé fournisseur PDF / Excel
 
 | Demande | Ce qui a été fait | Où |

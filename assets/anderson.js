@@ -197,7 +197,7 @@ function andEval(rows, selfId){
   return R.map((x,i)=>{
     if(!x.k) return x;
     const o=x.o, r=rows[i];
-    if(['cancelled','returned','returning'].includes(o.status)) return {st:'review', o, note:t('Statut ERP')+' : '+stName(o.status,o)+' — '+t('corrigez le statut puis recalculez')};
+    if(['cancelled','returned','returning','merged'].includes(o.status)) return {st:'review', o, note:t('Statut ERP')+' : '+stName(o.status,o)+' — '+t('corrigez le statut puis recalculez')};
     const c=andContents(o, x.k, by[o.id]);
     if(!c) return {st:'alloc', o, note:t('commande découpée : indiquez les produits de ce colis')};
     const lines=andLines(c.items), sids=[...new Set(lines.map(l=>l.sid))];
