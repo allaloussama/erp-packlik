@@ -10,7 +10,7 @@ pur, sans framework ni étape de compilation. Langues : français (source), arab
 
 - Boutique : `/#/` — ERP : `/admin` (redirige vers `/#/erp`).
 - En local : `php -S localhost:8080 router.php` (config `.claude/launch.json`, nom `packlik`).
-- Test : `php tests/smoke.php` (base jetable), `node tests/anderson.js`, `node tests/decharge.js` et `node tests/consol.js`.
+- Test : `php tests/smoke.php` (base jetable), `node tests/anderson.js`, `node tests/decharge.js`, `node tests/consol.js`, `node tests/perf.js` et `node tests/bundle.js`.
 - Compte de test local : `data/DEV-LOGIN.txt` (jamais versionné).
 
 ## Comment le code est construit
@@ -29,6 +29,8 @@ Les scripts se chargent dans l'ordre de `index.php` ; chaque fichier **surcharge
 | `assets/erp-plus.js` | Catégories avec photo, produits (corbeille, actions groupées, grammage), éditeur riche, fournisseurs multiples, compta automatique, colonnes Source/Plateforme/Fournisseur |
 | `assets/anderson.js` | Paiements Anderson : import de la décharge (PDF / Excel / CSV), rapprochement suivi + référence, colis découpés (`o.andAlloc`), coût fournisseur par colis figé, colis hors ERP saisis à la main (`r.manual`), relevé fournisseur PDF / `.xlsx`, règlement (`SUP_PAYMENTS.andId`), collection `anderson` (admin) |
 | `assets/consol.js` | Regroupement des commandes : doublons et commandes d'un même client (téléphone + adresse) réunis dans la commande principale avant l'expédition ; les autres passent `merged` (`mergedInto`), photo d'origine et historique dans `o.consol` ; suggestions, séparation, statistiques (`#/erp/regroupement`) |
+| `assets/perf.js` | Centre de pilotage — performance des confirmatrices (`#/erp/performance`, `#/erp/monscore`) : calcul sur le journal `events` tenu par le serveur (`perf_diff` dans `api/lib.php`), score réglable (`SETTINGS.perf`), alertes, rapports Excel / PDF |
+| `assets/bundle.js` | Suivi financier par commande (« Bundle », `#/erp/bundles`, admin) : encaissements de tous les colis d'une commande à travers toutes les décharges. CALCULÉ à l'affichage depuis `ORDERS` et `ANDERSON` (aucun total enregistré) ; ne modifie ni commande, ni décharge, ni fournisseur. Collection `bundles` = corrections manuelles et audit seulement (`L-<suivi>`, `B-<id commande>`) |
 | `assets/documents.js` | Facture, proforma, bon de livraison, décharge (sur `o.docs`) |
 | `assets/shop-plus.js` | Mini-panier, panier + formulaire, slides, réglages formulaire/fiche produit, textes modifiables, page ERP « Boutique » |
 | `assets/page-editor.js` | Éditeur de pages : repères `data-pe`, styles / animations / déplacements / blocs par page (`SETTINGS.site.pages`), aperçu dans un cadre relié par `window.peBridge` |

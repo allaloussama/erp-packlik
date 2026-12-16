@@ -2,6 +2,32 @@
 
 Journal des changements, du plus récent au plus ancien. La fiche agent (`AGENTS.md`) explique comment le code est construit.
 
+## 16 décembre 2026 — Suivi financier par commande (Bundle) : colis d'une commande payés par plusieurs décharges
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Réunir les encaissements d'une commande découpée, toutes décharges confondues | Page « Suivi financier par commande » (`#/erp/bundles`, admin). Le bundle est calculé à chaque affichage : colis = `o.parcels` + `o.andAlloc`, transactions = lignes des décharges confirmées (`ANDERSON`) + anciennes décharges (`o.dhdReal`, ignorées si réimportées). Statuts PENDING, PARTIALLY_COLLECTED, FULLY_COLLECTED, NEEDS_REVIEW | `bdTxs`, `bdMatch`, `bdBuild`, `bdAll` |
+| Montant attendu de chaque colis | Après l'envoi, `feeFixed` met toute la livraison sur le colis 1 dans `parcelAmounts` : la répartition envoyée à la société est refaite (livraison par colis), l'écart d'un tarif changé depuis est réparti à parts égales. Colis créé chez Anderson : montant par colis inconnu, seul le total est vérifié | `bdAmounts`, `bdParcels` |
+| Jamais deux fois | Empreinte = n° de transaction + n° de suivi (Anderson ne donne pas de n° par ligne), jamais le montant. Colis vu une 2e fois : non compté, « À vérifier », l'admin tranche (doublon / complément) | `bdTxs`, `bdBuild` |
+| Livraison ≠ encaissement | La commande passe « Payée » à la première décharge (inchangé) : le bundle l'ignore. Statut par colis : décharge, sinon lecture chez la société (`carrier.track` accepte `tracking`, limité aux suivis de la commande), sinon « Non connu » | `bdDelivery`, `A.bdRead`, `api/carriers.php` |
+| Transactions non rapprochées, corrections tracées | Onglet dédié ; rattachement à une commande et à un colis avec motif ; écarts, doublons et colis plus attendus acceptés avec motif, annulables ; une décision tombe si le montant change. Collection `bundles` : admin seul, `history` en ajout seul, suppression refusée | `bdLinkSet`, `A.bdOkSave`, `api/lib.php`, `api/index.php` |
+
+Aucun changement de schéma (table `records` existante), ni dans `assets/anderson.js`, le découpage, les factures ou le règlement fournisseur. Tests : `node tests/bundle.js` (scénarios A à G + fournisseur inchangé), `tests/smoke.php` (5 vérifications). Non fait : écran dans l'application mobile ; lecture du statut par colis non essayée avec le vrai compte Anderson.
+
+## 13 décembre 2026 (2) — Centre de pilotage : performance des confirmatrices
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Savoir qui travaille vite et bien, avec des heures fiables | Nouvelle table `events` (heure du serveur, compte de la session, jamais modifiée, aucune route pour l'éditer). Le serveur compare chaque commande enregistrée avant / après et note : attribution / transfert, ouverture, appel (compteur `calls` qui monte ; ouvrir n'est pas appeler), confirmation, annulation (`after` si déjà confirmée), rappel programmé, adresse corrigée. Marche aussi pour l'application mobile sans la modifier. 2e appel du même compte sur la même commande en moins de 60 s : gardé, marqué `dup`, non compté. Colonne `src` (`manual` ; `tel` réservé à une future téléphonie). Migration relancée sur les bases existantes (marque `meta.events_v`) | `api/lib.php` (`perf_diff`, `perf_log`, `migrate`), `api/index.php` (`sync`, `create_order`) |
+| Ne pas pouvoir réécrire l'historique | Les lignes déjà enregistrées de `o.history` sont gardées telles quelles par le serveur ; seuls des ajouts passent | `keep_history` |
+| Accès | Route `perf.events` : admin et manager = toute l'équipe ; confirmatrice = ses actions et les attributions de ses commandes ; autres rôles : 403. Page `#/erp/performance` (admin, manager) ; `#/erp/monscore` « Mes indicateurs » pour la confirmatrice (sans comparaison ni points à vérifier) | `api/index.php`, `assets/perf.js` |
+| Indicateurs, score, comparaison | Productivité, confirmation, rapidité (moyenne + médiane + n), rappels (à la charge de la détentrice à l'heure prévue), qualité de livraison rattachée à la 1re confirmation (retours « liés » ou « externes » selon le motif de la dernière tentative, liste réglable), relances de livraison comptées à part. Score = 25 % confirmation, 20 % premier appel dans le délai, 20 % rappels à l'heure, 25 % livraison réussie, 10 % commandes appelées (réglable). Chaque % avec numérateur / dénominateur ; sous le minimum : « Données insuffisantes », pas de score. Comparaison triable, période précédente de même durée, classement par score seulement | `pfCalc`, `pfFinish`, `pfCompare`, `pfDetail` |
+| Charge, alertes, analyses, journal | Charge actuelle, rappels en retard, commandes hors délai, charge active moyenne, traitées par heure et non traitées en fin de service (seulement si un horaire est configuré). Alertes à seuils réglables. Analyses chiffrées (meilleurs, accompagnement, déséquilibre, étape la plus lente, pistes). Journal des 300 dernières actions par confirmatrice. Points à vérifier (doublons, décisions très rapides, changements de décision, jours sans action) présentés comme des questions, pas des fautes | `pfLive`, `pfAlerts`, `pfInsights`, `pfTimeline`, `pfWorkload` |
+| Réglages, pannes, rapports | `SETTINGS.perf` (admin) : poids, SLA, tolérance, minimums, motifs de retour liés, seuils, horaires par confirmatrice, pannes (les délais sont suspendus pendant une panne). Excel (.xlsx : équipe, détail n/d, période précédente, charge, définitions) et PDF ; boutons rapport du jour / semaine / mois | `pfSettings`, `pfXlsx`, `pfReportHtml` |
+| Tests | `node tests/perf.js` : 4 profils (rapide et fiable, lente avec retours, trop peu de commandes, réattributions), doublons, exclusions, horaires, pannes, alertes, analyses. `tests/smoke.php` : journal tenu par le serveur, doublon marqué, historique protégé, lecture limitée par rôle | `tests/perf.js`, `tests/smoke.php` |
+
+Non fait : rien n'est reconstitué avant la mise en service (les chiffres commencent au premier enregistrement). Pas de téléphonie branchée (tous les appels sont « manuels »). L'application mobile n'a pas l'écran de pilotage (le journal y est pourtant tenu, côté serveur). Les tests PHP n'ont pas pu être lancés sur ce poste (PHP absent).
+
 ## 13 décembre 2026 — Regroupement des commandes (doublons, plusieurs commandes d'un même client)
 
 | Demande | Ce qui a été fait | Où |
@@ -45,6 +71,12 @@ Non fait : lecture OCR d'un PDF scanné (message d'erreur, passer par l'Excel), 
 | --- | --- | --- |
 | Séparer l'argent du fournisseur sans saisir les versements à la main | Le statut EcoTrack `payed` (« Payé au vendeur ») devient l'étape `paid` (`encaissed` = argent encore chez la société → reste « Livrée »). « Synchroniser » (admin) relit aussi les commandes livrées : une commande payée passe « Encaissée », regroupée dans un versement `VDHD-…` par société et par jour du paiement ; la répartition dans les caisses (dont la Réserve fournisseur) et la part « À régler » du fournisseur se font seules. Frais = estimation de l'ERP (l'API ne donne ni n° de transaction ni frais réels). À confirmer au premier vrai versement | `api/carriers.php` (`carrier_step`), `assets/kando-track.js` (`A.dhdSync`), `tests/carriers.php` |
 | Voir, pour chaque versement (« Facturation » EcoTrack), mon bénéfice et l'argent du fournisseur | Comptabilité → onglet versements : colonnes Encaissé, Frais de livraison, Net reçu (décharge), Part fournisseur (détail par fournisseur s'il y en a plusieurs), Bénéfice, Écart, ligne Total. Champ « N° transaction » (ex. 644302) et champ « Net reçu » : saisir le Net recouvert de la décharge remplace les frais estimés (écart = net estimé − net reçu, à justifier s'il est positif) (colonne Frais). Bénéfice = prix de vente des produits (remise déduite) − prix d'achat, sans livraison, pub ni commissions (demande du propriétaire) | `assets/erp-plus.js` (`dhdPayCalc`, `dhdPayHtml`, `CH.dhdExt`, `CH.dhdNet`) |
+
+## 2 décembre 2026 — Suivi de colis par téléphone
+
+| Demande | Ce qui a été fait | Où |
+| --- | --- | --- |
+| Rechercher ses commandes / colis avec le seul numéro de téléphone | Page « Suivi de commande » : n° de commande facultatif ; téléphone seul → les 20 dernières commandes du client (données publiques via `public_order`, sans nom ni adresse). `+213…` accepté comme `0…`. Limite : 30 recherches / 10 min par IP | `api/index.php` (`track`), `assets/tajer.js` (`viewTrack`, `SUB.track`), `tests/smoke.php` |
 
 ## 29 novembre 2026 — Commandes de plus de 20 kg : un bordereau par colis
 

@@ -108,13 +108,45 @@ switch ($route) {
 		}
 		out($res);
 
+	case 'perf.events': // journal de travail : toute l'équipe pour l'admin et le manager, ses propres actions pour une confirmatrice
+		$me = $need(['admin', 'manager', 'agent']);
+		$to = (int) ($_GET['to'] ?? 0) ?: (int) round(microtime(true) * 1000);
+		$from = max((int) ($_GET['from'] ?? 0), $to - 400 * 86400000);
+		$sql = 'SELECT at, uid, oid, type, src, data FROM events WHERE at BETWEEN ? AND ?';
+		$args = [$from, $to];
+		if ($me['role'] === 'agent') { // ses actions, et les attributions de ses commandes (de / vers elle)
+			$sql .= " AND (uid=? OR (type='assign' AND (data LIKE ? OR data LIKE ?)))";
+			array_push($args, (int) $me['id'], '%"to":' . (int) $me['id'] . '}%', '%"from":' . (int) $me['id'] . ',%');
+		}
+		$st = db()->prepare($sql . ' ORDER BY at');
+		$st->execute($args);
+		$rows = [];
+		foreach ($st as $r) {
+			$rows[] = [(int) $r['at'], (int) $r['uid'], (int) $r['oid'], $r['type'], $r['src'], json_decode($r['data'], true) ?: (object) []];
+		}
+		out(['events' => $rows, 'since' => (int) db()->query('SELECT MIN(at) FROM events')->fetchColumn(), 'now' => (int) round(microtime(true) * 1000)]);
+
 	case 'track':
 		throttle('track', 30, 600);
+		$phone = preg_replace('/^(00)?213/', '0', digits((string) ($_GET['phone'] ?? ''))); // +213 555… = 0555…
+		$ref = strtoupper(trim((string) ($_GET['ref'] ?? '')));
+		if ($ref === '') { // téléphone seul : toutes les commandes de ce client (données publiques uniquement)
+			$st = db()->prepare("SELECT data FROM records WHERE coll='customers' AND k=? AND deleted=0");
+			$st->execute([$phone]);
+			$c = json_decode((string) $st->fetchColumn(), true);
+			$st = db()->prepare("SELECT data FROM records WHERE coll='orders' AND k2=? AND deleted=0");
+			$st->execute([$c ? (string) $c['id'] : '']);
+			$os = array_map(fn($r) => json_decode($r['data'], true), $st->fetchAll());
+			if ($phone === '' || !$os) {
+				fail(404, 'Aucune commande ne correspond à ce téléphone.');
+			}
+			usort($os, fn($a, $b) => $b['created'] <=> $a['created']);
+			out(['orders' => array_map('public_order', array_slice($os, 0, 20))]);
+		}
 		$st = db()->prepare("SELECT data FROM records WHERE coll='orders' AND k=? AND deleted=0");
-		$st->execute([strtoupper(trim((string) ($_GET['ref'] ?? '')))]);
+		$st->execute([$ref]);
 		$o = json_decode((string) $st->fetchColumn(), true);
 		$c = $o ? rec_data('customers', (string) $o['customerId']) : null;
-		$phone = digits((string) ($_GET['phone'] ?? ''));
 		if (!$c || $phone === '' || digits((string) $c['phone']) !== $phone) {
 			fail(404, 'Aucune commande ne correspond à ce téléphone et ce numéro.');
 		}
@@ -217,6 +249,13 @@ function sync(array $u, array $in): array {
 					$reject($c, $id);
 					continue;
 				}
+				if ($c === 'orders') { // historique : ajouts seulement ; journal de travail tenu par le serveur
+					$d = keep_history($exists ? $cur['data'] : null, $d);
+					perf_log($db, (int) $u['id'], $exists ? $cur['data'] : null, $d);
+				}
+				if ($c === 'bundles') { // audit des corrections manuelles : ajouts seulement
+					$d = keep_history($exists ? $cur['data'] : null, $d);
+				}
 				rec_put($db, $c, $id, $d, $rev ??= next_rev($db));
 			}
 			foreach ($del as $x) {
@@ -226,8 +265,8 @@ function sync(array $u, array $in): array {
 				if (!$cur || $cur['deleted']) {
 					continue;
 				}
-				// ni les commandes ni les comptes ne se suppriment : on annule, on désactive
-				if (!can($u, $c, 1) || in_array($c, ['orders', 'users'], true) || in_array($u['role'], ['fournisseur', 'livreur'], true)) {
+				// ni les commandes, ni les comptes, ni l'audit des bundles ne se suppriment : on annule, on désactive
+				if (!can($u, $c, 1) || in_array($c, ['orders', 'users', 'bundles'], true) || in_array($u['role'], ['fournisseur', 'livreur'], true)) {
 					$reject($c, $id);
 					continue;
 				}
@@ -458,6 +497,7 @@ function create_order(?array $u, array $in): array {
 		$o['original'] = ['at' => $now, 'name' => $name, 'phone' => $fmt, 'address' => $address, 'wilaya' => $wid, 'commune' => $commune, 'delivery' => $delivery, 'note' => $note,
 			'discount' => $o['discount'], 'discountType' => $o['discountType'] ?? 'percent', 'items' => array_map(fn($i) => ['pid' => $i['pid'], 'v' => $i['v'], 'q' => $i['q'], 'price' => $i['price']], $items)];
 		rec_put($db, 'orders', (string) $id, $o, $rev);
+		perf_log($db, $staff ? (int) $u['id'] : 0, null, $o); // saisie par une confirmatrice : assignée dès la création
 		$uid = bin2hex(random_bytes(6));
 		rec_put($db, 'activity', 'a' . $uid, ['_id' => 'a' . $uid, 'at' => $now, 'user' => $staff ? $u['name'] : 'Boutique', 'role' => $staff ? $u['role'] : 'site', 'action' => 'Nouvelle commande', 'entity' => $o['ref'], 'details' => 'Source : ' . $source], $rev);
 		rec_put($db, 'notifs', 'n' . $uid, ['_id' => 'n' . $uid, 'at' => $now, 'txt' => 'Nouvelle commande ' . $o['ref'] . ' (' . $source . ')'], $rev);

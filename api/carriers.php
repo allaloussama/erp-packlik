@@ -380,10 +380,15 @@ function carrier_step(string $key, string $label): string {
 	};
 }
 
-/** Historique du colis chez le transporteur : étapes (plus récente d'abord) et étape ERP correspondante. */
+/** Historique du colis chez le transporteur : étapes (plus récente d'abord) et étape ERP correspondante. `tracking` : un colis précis d'une commande découpée (lecture seule). */
 function carrier_track(array $in): array {
 	$o = rec_data('orders', (string) ($in['orderId'] ?? '')) ?? fail(404, 'Commande introuvable.');
 	$tracking = (string) ($o['tracking'] ?? '');
+	if (($want = (string) ($in['tracking'] ?? '')) !== '') {
+		$own = array_merge([$tracking], array_map('strval', array_keys((array) ($o['andAlloc'] ?? []))), array_map(fn($p) => (string) ($p['tracking'] ?? ''), array_filter((array) ($o['parcels'] ?? []), 'is_array')));
+		$hit = array_values(array_filter($own, fn($k) => strcasecmp($k, $want) === 0));
+		$tracking = $hit[0] ?? fail(422, 'Ce numéro de suivi n\'appartient pas à cette commande.');
+	}
 	if ($tracking === '') {
 		fail(422, 'Cette commande n\'a pas de numéro de suivi.');
 	}

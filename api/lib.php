@@ -47,10 +47,13 @@ function db(): PDO {
 		$pdo->exec('PRAGMA journal_mode=WAL');
 		$pdo->exec('PRAGMA busy_timeout=5000');
 	}
-	try {
-		$pdo->query("SELECT v FROM meta WHERE k='rev'")->fetchColumn();
+	try { // 'events_v' : posée par migrate() ; absente sur une base d'avant le journal des confirmatrices
+		$ok = $pdo->query("SELECT v FROM meta WHERE k='events_v'")->fetchColumn() !== false;
 	} catch (PDOException $e) {
-		migrate($pdo);
+		$ok = false;
+	}
+	if (!$ok) {
+		migrate($pdo); // sans risque sur une base existante : tout est « IF NOT EXISTS »
 	}
 	return $pdo;
 }
@@ -69,13 +72,15 @@ function migrate(PDO $pdo): void {
 	$pdo->exec("CREATE TABLE IF NOT EXISTS auth (uid BIGINT NOT NULL PRIMARY KEY, email VARCHAR(190) NOT NULL UNIQUE, pass_hash VARCHAR(255) NOT NULL DEFAULT '')$end");
 	$pdo->exec("CREATE TABLE IF NOT EXISTS meta (k VARCHAR(32) NOT NULL PRIMARY KEY, v BIGINT NOT NULL)$end");
 	$pdo->exec("CREATE TABLE IF NOT EXISTS throttle (ip VARCHAR(64) NOT NULL, bucket VARCHAR(16) NOT NULL, ts BIGINT NOT NULL)$end");
-	foreach (['rec_rev' => 'records (rev)', 'rec_k' => 'records (coll, k)', 'rec_k2' => 'records (coll, k2)', 'thr' => 'throttle (ip, bucket, ts)'] as $name => $on) {
+	// journal de travail des confirmatrices : écrit par le serveur seul (heure du serveur, compte de la session), jamais modifié
+	$pdo->exec("CREATE TABLE IF NOT EXISTS events (at BIGINT NOT NULL, uid BIGINT NOT NULL, oid BIGINT NOT NULL, type VARCHAR(12) NOT NULL, src VARCHAR(8) NOT NULL DEFAULT 'manual', data $text NOT NULL)$end");
+	foreach (['rec_rev' => 'records (rev)', 'rec_k' => 'records (coll, k)', 'rec_k2' => 'records (coll, k2)', 'thr' => 'throttle (ip, bucket, ts)', 'ev_at' => 'events (at)', 'ev_oid' => 'events (oid, at)'] as $name => $on) {
 		try {
 			$pdo->exec("CREATE INDEX $name ON $on");
 		} catch (PDOException $e) { /* existe déjà */
 		}
 	}
-	foreach (['rev', 'order_seq', 'customer_seq', 'user_seq'] as $k) {
+	foreach (['rev', 'order_seq', 'customer_seq', 'user_seq', 'events_v'] as $k) {
 		$st = $pdo->prepare('SELECT COUNT(*) FROM meta WHERE k=?');
 		$st->execute([$k]);
 		if (!$st->fetchColumn()) {
@@ -171,6 +176,7 @@ function acl(): array {
 		'sup_payments' => [['admin', 'fournisseur'], ['admin', 'fournisseur']],
 		'dhd_payments' => [$adm, $adm],
 		'anderson' => [$adm, $adm], // paiements Anderson importés : id « AND-<n° de transaction> », unique (clé primaire)
+		'bundles' => [$adm, $adm], // suivi financier par commande : rattachements et décisions saisis à la main (assets/bundle.js), jamais les totaux
 		'cashboxes' => [$adm, $adm],
 		'cash_moves' => [$adm, $adm],
 		'advances' => [$adm, $adm],
@@ -407,4 +413,79 @@ function guard_courier(array $u, ?array $cur, array $d): ?array {
 		return null; // l'historique ne fait que s'allonger
 	}
 	return $out;
+}
+
+/* ---------- journal de travail des confirmatrices (table events) ----------
+   Déduit côté serveur de chaque commande enregistrée : avant / après. Heure = serveur, uid = compte de la session :
+   ni l'horloge du navigateur ni le nom saisi ne comptent. Ouvrir une fiche n'est pas un appel : seul un appel
+   enregistré (compteur « calls » qui augmente, c.-à-d. un résultat d'appel saisi) devient « contact ». */
+const PERF_CONF = ['new', 'calling', 'unreach', 'callback'];
+const PERF_DONE = ['toprep', 'ready', 'sent', 'picked', 'transit', 'outfor', 'failed', 'delivered', 'returning', 'returned', 'paid', 'closed'];
+
+/** Événements [type, data] entre deux versions d'une commande ($p = null : création). */
+function perf_diff(?array $p, array $n): array {
+	$e = [];
+	$ps = (string) ($p['status'] ?? '');
+	$ns = (string) ($n['status'] ?? '');
+	$pa = (int) ($p['agentId'] ?? 0);
+	$na = (int) ($n['agentId'] ?? 0);
+	if ($pa !== $na) {
+		$e[] = ['assign', ['from' => $pa ?: null, 'to' => $na ?: null]];
+	}
+	if ($p && !empty($n['lockedBy']) && (int) ($p['lockedBy'] ?? 0) !== (int) $n['lockedBy']) {
+		$e[] = ['open', []];
+	}
+	$dc = (int) ($n['calls'] ?? 0) - (int) ($p['calls'] ?? 0);
+	if ($p && $dc > 0) { // après une expédition : relance de livraison, pas une confirmation
+		$e[] = ['contact', ['res' => $ns, 'n' => $dc, 'ph' => in_array($ps, PERF_DONE, true) ? 'liv' : 'conf', 'due' => $p['nextCall'] ?? null]];
+	}
+	if ($p && in_array($ns, PERF_DONE, true) && !in_array($ps, PERF_DONE, true)) { // une seule par passage ; le calcul ne garde que la 1re pour l'attribution
+		$e[] = ['confirm', []];
+	}
+	if ($p && $ns === 'cancelled' && $ps !== 'cancelled') {
+		$e[] = ['reject', ['reason' => (string) ($n['cancelReason'] ?? ''), 'after' => in_array($ps, PERF_DONE, true)]];
+	}
+	$nc = $n['nextCall'] ?? null;
+	if ($p && $nc && $nc !== ($p['nextCall'] ?? null) && in_array($ns, PERF_CONF, true)) {
+		$e[] = ['fu', ['due' => (int) $nc]];
+	}
+	if ($p && $ps !== 'merged') {
+		foreach (['address', 'commune', 'wilaya', 'delivery'] as $f) {
+			if (($p[$f] ?? null) != ($n[$f] ?? null)) {
+				$e[] = ['addr', ['f' => $f]];
+				break;
+			}
+		}
+	}
+	return $e;
+}
+
+/** Enregistre les événements d'une commande. Un 2e appel du même compte sur la même commande en moins de 60 s est marqué « dup » (gardé pour contrôle, non compté). */
+function perf_log(PDO $db, int $uid, ?array $p, array $n, string $src = 'manual'): void {
+	$evs = perf_diff($p, $n);
+	if (!$evs) {
+		return;
+	}
+	$now = (int) round(microtime(true) * 1000);
+	$oid = (int) ($n['id'] ?? 0);
+	$ins = $db->prepare('INSERT INTO events (at, uid, oid, type, src, data) VALUES (?,?,?,?,?,?)');
+	foreach ($evs as [$type, $data]) {
+		if ($type === 'contact') {
+			$st = $db->prepare("SELECT COUNT(*) FROM events WHERE oid=? AND uid=? AND type='contact' AND at>?");
+			$st->execute([$oid, $uid, $now - 60000]);
+			if ($st->fetchColumn()) {
+				$data['dup'] = 1;
+			}
+		}
+		$ins->execute([$now, $uid, $oid, $type, $src, json_encode($data, JSON_UNESCAPED_UNICODE)]);
+	}
+}
+
+/** Lignes déjà enregistrées de l'historique d'une commande : gardées telles quelles (seuls des ajouts sont acceptés). */
+function keep_history(?array $p, array $n): array {
+	$old = array_values((array) ($p['history'] ?? []));
+	if ($old) {
+		$n['history'] = array_merge($old, array_slice(array_values((array) ($n['history'] ?? [])), count($old)));
+	}
+	return $n;
 }

@@ -174,23 +174,23 @@ viewConfirm = function(ref){
 };
 /* suivi public : le serveur ne répond que si téléphone et numéro de commande correspondent */
 viewTrack = function(){
-  const r = S.ui.track || {}; const o = r.order;
+  const r = S.ui.track || {};
   return shopShell(`<div class="container" style="margin-top:20px;max-width:760px">
     <h1 style="font-size:24px">${t('Suivi de commande')}</h1>
-    <p class="muted">${t('Saisissez votre numéro de téléphone et votre numéro de commande.')}</p>
+    <p class="muted">${t('Saisissez votre numéro de téléphone (le numéro de commande est facultatif).')}</p>
     <form class="card card-b grid3" data-sub="track" style="align-items:end">
-      <div class="field"><label for="trP">${t('Téléphone')}</label><input class="input" id="trP" value="${esc(r.phone||'')}" dir="ltr" inputmode="numeric" placeholder="0550 12 34 56"></div>
-      <div class="field"><label for="trR">${t('N° de commande')}</label><input class="input" id="trR" value="${esc(r.ref||'')}" dir="ltr" placeholder="PK-1001"></div>
+      <div class="field"><label for="trP">${t('Téléphone')}</label><input class="input" id="trP" value="${esc(r.phone||'')}" dir="ltr" inputmode="tel" required placeholder="0550 12 34 56"></div>
+      <div class="field"><label for="trR">${t('N° de commande')} <span class="muted">(${t('facultatif')})</span></label><input class="input" id="trR" value="${esc(r.ref||'')}" dir="ltr" placeholder="PK-1001"></div>
       <button class="btn primary" type="submit">${ic('search','sm')} ${t('Rechercher')}</button>
     </form>
     ${r.err? `<div class="card empty" style="margin-top:14px">${ic('alert')}<div>${esc(t(r.err))}</div></div>`:''}
-    ${o? `<div class="card card-b" style="margin-top:14px"><div class="row between"><b>${esc(o.ref)}</b><span class="kpill" style="${kPillStyle(kColor(o))}">${kLabel(o)}</span></div>${trackSteps(o)}<div class="timeline">${o.history.slice().reverse().map(h=>`<div class="tl ${esc(h.color)}"><span class="d"></span><div class="tx"><b>${esc(t(h.action))}</b> <span class="muted">· ${fDT(h.at)}</span></div></div>`).join('')}</div>${o.tracking?`<p class="small">${t('Numéro de suivi')} : <b dir="ltr">${esc(o.tracking)}</b></p>`:''}</div>`:''}
+    ${(r.orders||[]).map(o=>`<div class="card card-b" style="margin-top:14px"><div class="row between"><b>${esc(o.ref)}</b><span class="kpill" style="${kPillStyle(kColor(o))}">${kLabel(o)}</span></div><div class="small muted">${fDT(o.created)}</div>${trackSteps(o)}<div class="timeline">${o.history.slice().reverse().map(h=>`<div class="tl ${esc(h.color)}"><span class="d"></span><div class="tx"><b>${esc(t(h.action))}</b> <span class="muted">· ${fDT(h.at)}</span></div></div>`).join('')}</div>${o.tracking?`<p class="small">${t('Numéro de suivi')} : <b dir="ltr">${esc(o.tracking)}</b></p>`:''}</div>`).join('')}
   </div>`,'track');
 };
 SUB.track = async()=>{
   const phone=val('trP'), ref=val('trR').trim().toUpperCase();
-  try{ const r = await api('track&ref='+encodeURIComponent(ref)+'&phone='+encodeURIComponent(phone.replace(/\D/g,''))); S.ui.track={phone, ref, order:normDoc('orders', r.order), err:''}; }
-  catch(e){ S.ui.track={phone, ref, order:null, err:e.message}; }
+  try{ const r = await api('track&ref='+encodeURIComponent(ref)+'&phone='+encodeURIComponent(phone.replace(/\D/g,''))); S.ui.track={phone, ref, orders:(r.orders||[r.order]).map(o=>normDoc('orders', o)), err:''}; }
+  catch(e){ S.ui.track={phone, ref, orders:[], err:e.message}; }
   render();
 };
 viewAccount = ()=>viewTrack();

@@ -60,6 +60,8 @@ $v = fn(string $f): string => $f . '?v=' . filemtime(__DIR__ . '/' . $f);
 <script src="<?= $v('assets/page-editor.js') ?>"></script>
 <script src="<?= $v('assets/livreur.js') ?>"></script>
 <script src="<?= $v('assets/consol.js') ?>"></script>
+<script src="<?= $v('assets/perf.js') ?>"></script>
+<script src="<?= $v('assets/bundle.js') ?>"></script>
 <script src="<?= $v('assets/boot.js') ?>"></script>
 </body>
 </html>

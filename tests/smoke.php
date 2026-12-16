@@ -98,6 +98,8 @@ check(call('order', ['items' => [['pid' => 3, 'q' => 1]], 'phone' => '0555 09 09
 check(call('order', ['phone' => '123'] + $order)[0] === 422, 'téléphone invalide refusé');
 check(call('order', ['website' => 'http://spam'] + $order)[0] === 400, 'champ piège rempli (robot) refusé');
 check(call('track&ref=' . $r['ref'] . '&phone=0555010203')[0] === 200 && call('track&ref=' . $r['ref'] . '&phone=0666000000')[0] === 404, 'suivi public : seulement avec le bon téléphone');
+[$code, $j] = call('track&phone=%2B213555010203');
+check($code === 200 && in_array($r['ref'], array_column($j['orders'], 'ref'), true) && !isset($j['orders'][0]['customerId']) && call('track&phone=0666000000')[0] === 404, 'suivi public par téléphone seul : commandes du client, sans données privées');
 
 check(call('login', ['email' => 'agent@test.local', 'password' => 'x'], $agent)[0] === 401, 'agent sans mot de passe : connexion impossible');
 check(call('password', ['uid' => 2, 'password' => $pass], $admin, $csrf)[0] === 200, 'l\'admin définit le mot de passe de l\'agent');
@@ -130,6 +132,23 @@ check($c === 200 && !$res['rejected'], 'paiement Anderson enregistré par l\'adm
 check(count($res['rejected']) === 1, 'paiement Anderson : le même n° de transaction ne s\'importe pas deux fois');
 [$c, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'anderson', 'id' => 'AND-1', 'd' => $pay, 'base' => 0]]], $agent, $acsrf);
 check(!isset(call('boot', null, $agent)[1]['data']['anderson']) && count($res['rejected']) === 1, 'paiements Anderson : ni lus ni écrits par un agent');
+// suivi financier par commande (bundles) : corrections manuelles réservées à l'admin, audit jamais réécrit ni supprimé
+$lk = ['id' => 'L-ECV1', 'track' => 'ECV1', 'orderId' => $r['id'], 'k' => null, 'history' => [['at' => 1, 'who' => 'Admin', 'action' => 'Transaction rattachée à la main', 'note' => 'a']]];
+[, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'bundles', 'id' => 'L-ECV1', 'd' => $lk, 'base' => 0]]], $admin, $csrf);
+$b = call('boot', null, $admin)[1];
+check(!$res['rejected'] && isset($b['data']['bundles']), 'bundle : rattachement manuel enregistré par l\'admin');
+[, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'bundles', 'id' => 'L-ECV1', 'd' => ['orderId' => 999] + $lk, 'base' => 0], ['c' => 'bundles', 'id' => 'B-1', 'd' => ['id' => 'B-1'], 'base' => 0]]], $agent, $acsrf);
+check(count($res['rejected']) === 2 && !isset(call('boot', null, $agent)[1]['data']['bundles']), 'bundle : ni lu ni écrit par un agent');
+[, $res] = call('sync', ['since' => 0, 'up' => [['c' => 'bundles', 'id' => 'L-ECV1', 'd' => ['orderId' => 999] + $lk, 'base' => 0]]], $admin, $csrf);
+check(count($res['rejected']) === 1, 'bundle : deux postes ne rattachent pas le même suivi à deux commandes');
+$lk2 = $lk;
+$lk2['history'] = [['at' => 9, 'who' => 'X', 'action' => 'réécrit'], ['at' => 2, 'who' => 'Admin', 'action' => 'Rattachement retiré']];
+call('sync', ['since' => 0, 'up' => [['c' => 'bundles', 'id' => 'L-ECV1', 'd' => $lk2, 'base' => $rev('bundles', 'L-ECV1', $b)]]], $admin, $csrf);
+[, $res] = call('sync', ['since' => 0, 'del' => [['c' => 'bundles', 'id' => 'L-ECV1']]], $admin, $csrf);
+$bl = array_column(call('boot', null, $admin)[1]['data']['bundles'], 2)[0];
+check(array_column($bl['history'], 'at') === [1, 2] && count($res['rejected']) === 1, 'bundle : l\'audit ne se réécrit pas et ne se supprime pas');
+[$c, $res] = call('carrier.track', ['orderId' => $r['id'], 'tracking' => 'ECV-AUTRE'], $admin, $csrf);
+check($c === 422 && str_contains($res['error'], 'appartient pas'), 'suivi d\'un colis : refusé si le n° n\'est pas de cette commande');
 check(call('logout', [], $agent, $acsrf)[0] === 200 && call('sync', ['since' => 0], $agent, $acsrf)[0] === 401, 'déconnexion : session fermée');
 
 // livreur : ne voit que ses commandes, ne change que la livraison
@@ -162,5 +181,29 @@ check(!$res['rejected'] && $saved['status'] === 'delivered' && $saved['cashWithC
 $other['courierId'] = 7;
 [$c, $res] = call('sync', ['since' => $lb['rev'], 'up' => [['c' => 'orders', 'id' => (string) $other['id'], 'd' => ['status' => 'delivered'] + $other, 'base' => $rev('orders', (string) $other['id'], $now)]]], $liv, $lb['csrf']);
 check(count($res['rejected']) === 1, 'livreur : ne peut pas toucher la commande d\'un autre');
+
+// journal de travail des confirmatrices : tenu par le serveur, à partir des commandes enregistrées
+check(call('perf.events', null, $liv)[0] === 403, 'journal des confirmatrices : refusé au livreur');
+[, $r5] = call('order', ['phone' => '0555 77 88 99'] + $order);
+$b = call('boot', null, $admin)[1];
+$o5 = array_column(array_column($b['data']['orders'], 2), null, 'id')[$r5['id']];
+call('sync', ['since' => $b['rev'], 'up' => [['c' => 'orders', 'id' => (string) $o5['id'], 'd' => ['agentId' => 2] + $o5, 'base' => $rev('orders', (string) $o5['id'], $b)]]], $admin, $csrf);
+call('login', ['email' => 'agent@test.local', 'password' => $pass], $agent);
+$ab = call('boot', null, $agent)[1];
+$o5 = array_column(array_column($ab['data']['orders'], 2), null, 'id')[$r5['id']];
+$o5['history'][0]['at'] = 1; // tentative de vieillir l'historique
+$o5['history'][] = ['at' => 2, 'who' => 'Agent', 'action' => 'Injoignable 1'];
+[, $res] = call('sync', ['since' => $ab['rev'], 'up' => [['c' => 'orders', 'id' => (string) $o5['id'], 'd' => ['calls' => 1, 'status' => 'unreach', 'nextCall' => 4102444800000] + $o5, 'base' => $rev('orders', (string) $o5['id'], $ab)]]], $agent, $ab['csrf']);
+$ab2 = call('boot', null, $agent)[1];
+$o5 = array_column(array_column($ab2['data']['orders'], 2), null, 'id')[$r5['id']];
+check(!$res['rejected'] && $o5['history'][0]['at'] !== 1 && count($o5['history']) === 2, 'historique d\'une commande : les lignes enregistrées ne se modifient pas, les ajouts passent');
+call('sync', ['since' => $ab2['rev'], 'up' => [['c' => 'orders', 'id' => (string) $o5['id'], 'd' => ['calls' => 2, 'status' => 'toprep', 'nextCall' => null] + $o5, 'base' => $rev('orders', (string) $o5['id'], $ab2)]]], $agent, $ab['csrf']);
+[$c, $ev] = call('perf.events&from=0', null, $admin);
+$mine5 = array_values(array_filter($ev['events'], fn($e) => $e[2] === $r5['id']));
+$types = array_map(fn($e) => $e[3] . ($e[5]['dup'] ?? '' ? '*' : ''), $mine5);
+check($c === 200 && $types === ['assign', 'contact', 'fu', 'contact*', 'confirm'], 'journal : attribution, appel, rappel programmé, 2e appel en moins de 60 s marqué doublon, confirmation (' . implode(',', $types) . ')');
+check($mine5[0][1] === 1 && $mine5[0][5]['to'] === 2 && $mine5[1][1] === 2 && $mine5[1][0] > 1000000000000, 'journal : compte de la session et heure du serveur');
+$aev = call('perf.events&from=0', null, $agent)[1]['events'];
+check($aev && !array_filter($aev, fn($e) => $e[1] !== 2 && !($e[3] === 'assign' && ($e[5]['to'] === 2 || $e[5]['from'] === 2))), 'journal : une confirmatrice ne lit que ses propres actions');
 
 echo "\n$n vérifications réussies.\n";
